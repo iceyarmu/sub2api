@@ -554,6 +554,7 @@ export interface OpenAIMessagesDispatchModelConfig {
   opus_mapped_model?: string
   sonnet_mapped_model?: string
   haiku_mapped_model?: string
+  fable_mapped_model?: string
   exact_model_mappings?: Record<string, string>
 }
 

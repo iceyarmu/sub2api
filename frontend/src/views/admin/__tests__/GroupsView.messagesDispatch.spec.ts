@@ -96,6 +96,7 @@ describe('GroupsView Messages dispatch in simple mode', () => {
     expect(form.findAll('[role="switch"]')).toHaveLength(1)
     await form.get('[role="switch"]').trigger('click')
     await form.get('[placeholder="admin.groups.openaiMessages.sonnetModelPlaceholder"]').setValue('gpt-5.4')
+    await form.get('[placeholder="admin.groups.openaiMessages.fableModelPlaceholder"]').setValue('gpt-5.2')
     await form.trigger('submit')
     await flushPromises()
 
@@ -106,7 +107,7 @@ describe('GroupsView Messages dispatch in simple mode', () => {
       model_mapping: {},
       messages_dispatch_model_config: {
         opus_mapped_model: 'gpt-5.4', sonnet_mapped_model: 'gpt-5.4',
-        haiku_mapped_model: 'gpt-5.4-mini', exact_model_mappings: {},
+        haiku_mapped_model: 'gpt-5.4-mini', fable_mapped_model: 'gpt-5.2', exact_model_mappings: {},
       },
     })
     wrapper.unmount()
@@ -115,7 +116,7 @@ describe('GroupsView Messages dispatch in simple mode', () => {
   it('loads, edits, and disables Messages dispatch in simple mode without losing mappings', async () => {
     const mapping = {
       opus_mapped_model: 'gpt-5.4', sonnet_mapped_model: 'gpt-5.3-codex',
-      haiku_mapped_model: 'gpt-5.4-mini', exact_model_mappings: { 'claude-custom': 'gpt-5.4-mini' },
+      haiku_mapped_model: 'gpt-5.4-mini', fable_mapped_model: 'gpt-5.2', exact_model_mappings: { 'claude-custom': 'gpt-5.4-mini' },
     }
     const group = { ...sourceGroup, allow_messages_dispatch: true, messages_dispatch_model_config: mapping }
     listGroups.mockResolvedValue({ items: [group], total: 1, page: 1, page_size: 20, pages: 1 })
@@ -128,6 +129,7 @@ describe('GroupsView Messages dispatch in simple mode', () => {
     const form = wrapper.get('#edit-group-form')
     expect(form.findAll('[role="switch"]')).toHaveLength(1)
     expect(form.get('[role="switch"]').attributes('aria-checked')).toBe('true')
+    expect(form.get<HTMLInputElement>('[placeholder="admin.groups.openaiMessages.fableModelPlaceholder"]').element.value).toBe(mapping.fable_mapped_model)
     expect(form.get<HTMLInputElement>('[placeholder="admin.groups.openaiMessages.sonnetModelPlaceholder"]').element.value).toBe(mapping.sonnet_mapped_model)
     await form.get('[placeholder="admin.groups.openaiMessages.sonnetModelPlaceholder"]').setValue('gpt-5.4')
     await form.trigger('submit')

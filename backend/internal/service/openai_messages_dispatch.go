@@ -22,6 +22,7 @@ func normalizeOpenAIMessagesDispatchModelConfig(cfg OpenAIMessagesDispatchModelC
 		OpusMappedModel:   normalizeOpenAIMessagesDispatchMappedModel(cfg.OpusMappedModel),
 		SonnetMappedModel: normalizeOpenAIMessagesDispatchMappedModel(cfg.SonnetMappedModel),
 		HaikuMappedModel:  normalizeOpenAIMessagesDispatchMappedModel(cfg.HaikuMappedModel),
+		FableMappedModel:  normalizeOpenAIMessagesDispatchMappedModel(cfg.FableMappedModel),
 	}
 
 	if len(cfg.ExactModelMappings) > 0 {
@@ -89,6 +90,10 @@ func (g *Group) ResolveMessagesDispatchModel(requestedModel string) string {
 	cfg := normalizeOpenAIMessagesDispatchModelConfig(g.MessagesDispatchModelConfig)
 	if mappedModel := strings.TrimSpace(cfg.ExactModelMappings[requestedModel]); mappedModel != "" {
 		return mappedModel
+	}
+
+	if g.Platform == PlatformOpenAI && strings.HasPrefix(strings.ToLower(requestedModel), "claude-fable-") {
+		return cfg.FableMappedModel
 	}
 
 	switch claudeMessagesDispatchFamily(requestedModel) {

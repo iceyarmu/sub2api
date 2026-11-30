@@ -1637,7 +1637,7 @@
                 </p>
               </div>
               <div class="p-4">
-                <div class="grid gap-4 md:grid-cols-3">
+                <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   <div>
                     <label class="input-label">{{
                       t("admin.groups.openaiMessages.opusModel")
@@ -1673,6 +1673,19 @@
                       type="text"
                       :placeholder="
                         t('admin.groups.openaiMessages.haikuModelPlaceholder')
+                      "
+                      class="input"
+                    />
+                  </div>
+                  <div>
+                    <label class="input-label">{{
+                      t("admin.groups.openaiMessages.fableModel")
+                    }}</label>
+                    <input
+                      v-model="createForm.fable_mapped_model"
+                      type="text"
+                      :placeholder="
+                        t('admin.groups.openaiMessages.fableModelPlaceholder')
                       "
                       class="input"
                     />
@@ -3250,7 +3263,7 @@
                 </p>
               </div>
               <div class="p-4">
-                <div class="grid gap-4 md:grid-cols-3">
+                <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   <div>
                     <label class="input-label">{{
                       t("admin.groups.openaiMessages.opusModel")
@@ -3286,6 +3299,19 @@
                       type="text"
                       :placeholder="
                         t('admin.groups.openaiMessages.haikuModelPlaceholder')
+                      "
+                      class="input"
+                    />
+                  </div>
+                  <div>
+                    <label class="input-label">{{
+                      t("admin.groups.openaiMessages.fableModel")
+                    }}</label>
+                    <input
+                      v-model="editForm.fable_mapped_model"
+                      type="text"
+                      :placeholder="
+                        t('admin.groups.openaiMessages.fableModelPlaceholder')
                       "
                       class="input"
                     />
@@ -4258,7 +4284,7 @@ import { getPersistedPageSize } from "@/composables/usePersistedPageSize";
 import {
   createDefaultMessagesDispatchFormState,
   messagesDispatchConfigToFormState,
-  messagesDispatchFormStateToConfig,
+  serializeGroupMessagesDispatch,
   resetMessagesDispatchFormState,
   supportsMessagesDispatchPlatform,
   type MessagesDispatchMappingRow,
@@ -4934,6 +4960,7 @@ const createForm = reactive({
   opus_mapped_model: createMessagesDispatchDefaults.opus_mapped_model,
   sonnet_mapped_model: createMessagesDispatchDefaults.sonnet_mapped_model,
   haiku_mapped_model: createMessagesDispatchDefaults.haiku_mapped_model,
+  fable_mapped_model: createMessagesDispatchDefaults.fable_mapped_model,
   exact_model_mappings: [] as MessagesDispatchMappingRow[],
   model_mapping: [] as GroupModelMappingRow[],
   // 账号过滤控制（OpenAI/Antigravity 平台）
@@ -5304,6 +5331,7 @@ const editForm = reactive({
   opus_mapped_model: editMessagesDispatchDefaults.opus_mapped_model,
   sonnet_mapped_model: editMessagesDispatchDefaults.sonnet_mapped_model,
   haiku_mapped_model: editMessagesDispatchDefaults.haiku_mapped_model,
+  fable_mapped_model: editMessagesDispatchDefaults.fable_mapped_model,
   exact_model_mappings: [] as MessagesDispatchMappingRow[],
   model_mapping: [] as GroupModelMappingRow[],
   // 账号过滤控制（OpenAI/Antigravity 平台）
@@ -5874,7 +5902,7 @@ const handleCreateGroup = async () => {
     );
     // 构建请求数据，包含模型路由配置
     const requestData = {
-      ...createGroupForm,
+      ...serializeGroupMessagesDispatch(createGroupForm),
       force_openai_fast: normalizeGroupOpenAIFast(
         createForm.platform,
         createForm.force_openai_fast,
@@ -5914,16 +5942,6 @@ const handleCreateGroup = async () => {
         createForm.supported_model_scopes,
       ),
       model_mapping: ["openai", "anthropic"].includes(createForm.platform) ? groupModelMappingToAPI(createForm.model_mapping) : undefined,
-      messages_dispatch_model_config:
-        createForm.platform === "openai"
-          ? messagesDispatchFormStateToConfig({
-              allow_messages_dispatch: createForm.allow_messages_dispatch,
-              opus_mapped_model: createForm.opus_mapped_model,
-              sonnet_mapped_model: createForm.sonnet_mapped_model,
-              haiku_mapped_model: createForm.haiku_mapped_model,
-              exact_model_mappings: createForm.exact_model_mappings,
-            })
-          : undefined,
       reasoning_effort_mappings: reasoningEffortMappingsToAPI(
         createForm.reasoning_effort_mappings,
       ),
@@ -6094,6 +6112,7 @@ const handleEdit = async (group: AdminGroup) => {
   editForm.opus_mapped_model = messagesDispatchFormState.opus_mapped_model;
   editForm.sonnet_mapped_model = messagesDispatchFormState.sonnet_mapped_model;
   editForm.haiku_mapped_model = messagesDispatchFormState.haiku_mapped_model;
+  editForm.fable_mapped_model = messagesDispatchFormState.fable_mapped_model;
   editForm.exact_model_mappings =
     messagesDispatchFormState.exact_model_mappings;
   editForm.require_oauth_only = group.require_oauth_only ?? false;
@@ -6234,7 +6253,7 @@ const handleUpdateGroup = async () => {
   try {
     // 转换 fallback_group_id: null -> 0 (后端使用 0 表示清除)
     const payload = {
-      ...editForm,
+      ...serializeGroupMessagesDispatch(editForm),
       force_openai_fast: normalizeGroupOpenAIFast(
         editForm.platform,
         editForm.force_openai_fast,
@@ -6287,16 +6306,6 @@ const handleUpdateGroup = async () => {
         editForm.supported_model_scopes,
       ),
       model_mapping: ["openai", "anthropic"].includes(editForm.platform) ? groupModelMappingToAPI(editForm.model_mapping) : undefined,
-      messages_dispatch_model_config:
-        editForm.platform === "openai"
-          ? messagesDispatchFormStateToConfig({
-              allow_messages_dispatch: editForm.allow_messages_dispatch,
-              opus_mapped_model: editForm.opus_mapped_model,
-              sonnet_mapped_model: editForm.sonnet_mapped_model,
-              haiku_mapped_model: editForm.haiku_mapped_model,
-              exact_model_mappings: editForm.exact_model_mappings,
-            })
-          : undefined,
       reasoning_effort_mappings: reasoningEffortMappingsToAPI(
         editForm.reasoning_effort_mappings,
       ),

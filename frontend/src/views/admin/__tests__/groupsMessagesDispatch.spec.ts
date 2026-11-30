@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   createDefaultMessagesDispatchFormState,
   messagesDispatchConfigToFormState,
-  messagesDispatchFormStateToConfig,
+  serializeGroupMessagesDispatch,
   resetMessagesDispatchFormState,
   supportsMessagesDispatchPlatform,
 } from "../groupsMessagesDispatch";
@@ -21,16 +21,19 @@ describe("groupsMessagesDispatch", () => {
       opus_mapped_model: "gpt-5.4",
       sonnet_mapped_model: "gpt-5.3-codex",
       haiku_mapped_model: "gpt-5.4-mini",
+      fable_mapped_model: "",
       exact_model_mappings: [],
     });
   });
 
   it("sanitizes exact model mapping rows when converting to config", () => {
-    const config = messagesDispatchFormStateToConfig({
+    const payload = serializeGroupMessagesDispatch({
+      platform: "openai",
       allow_messages_dispatch: true,
       opus_mapped_model: " gpt-5.4 ",
       sonnet_mapped_model: "gpt-5.3-codex",
       haiku_mapped_model: " gpt-5.4-mini ",
+      fable_mapped_model: " gpt-5.2 ",
       exact_model_mappings: [
         {
           claude_model: " claude-sonnet-4-5-20250929 ",
@@ -41,10 +44,13 @@ describe("groupsMessagesDispatch", () => {
       ],
     });
 
-    expect(config).toEqual({
+    const { messages_dispatch_model_config, ...fields } = payload;
+    expect(fields).toEqual({ platform: "openai", allow_messages_dispatch: true });
+    expect(messages_dispatch_model_config).toEqual({
       opus_mapped_model: "gpt-5.4",
       sonnet_mapped_model: "gpt-5.3-codex",
       haiku_mapped_model: "gpt-5.4-mini",
+      fable_mapped_model: "gpt-5.2",
       exact_model_mappings: {
         "claude-sonnet-4-5-20250929": "gpt-5.2",
       },
@@ -57,6 +63,7 @@ describe("groupsMessagesDispatch", () => {
         opus_mapped_model: "gpt-5.4",
         sonnet_mapped_model: "gpt-5.2",
         haiku_mapped_model: "gpt-5.4-mini",
+        fable_mapped_model: "gpt-5.2",
         exact_model_mappings: {
           "claude-opus-4-6": "gpt-5.4",
           "claude-haiku-4-5-20251001": "gpt-5.4-mini",
@@ -67,6 +74,7 @@ describe("groupsMessagesDispatch", () => {
       opus_mapped_model: "gpt-5.4",
       sonnet_mapped_model: "gpt-5.2",
       haiku_mapped_model: "gpt-5.4-mini",
+      fable_mapped_model: "gpt-5.2",
       exact_model_mappings: [
         {
           claude_model: "claude-haiku-4-5-20251001",
@@ -83,6 +91,7 @@ describe("groupsMessagesDispatch", () => {
       opus_mapped_model: "gpt-5.2",
       sonnet_mapped_model: "gpt-5.4",
       haiku_mapped_model: "gpt-5.1",
+      fable_mapped_model: "gpt-5.2",
       exact_model_mappings: [
         { claude_model: "claude-opus-4-6", target_model: "gpt-5.4" },
       ],
@@ -95,6 +104,7 @@ describe("groupsMessagesDispatch", () => {
       opus_mapped_model: "gpt-5.4",
       sonnet_mapped_model: "gpt-5.3-codex",
       haiku_mapped_model: "gpt-5.4-mini",
+      fable_mapped_model: "",
       exact_model_mappings: [],
     });
   });

@@ -29,6 +29,20 @@ func TestNormalizeOpenAIMessagesDispatchModelConfig(t *testing.T) {
 	}, cfg.ExactModelMappings)
 }
 
+func TestGroupResolveMessagesDispatchModel_Fable(t *testing.T) {
+	t.Parallel()
+
+	group := &Group{Platform: PlatformOpenAI}
+	require.Empty(t, group.ResolveMessagesDispatchModel("claude-fable-5"))
+	group.MessagesDispatchModelConfig = OpenAIMessagesDispatchModelConfig{
+		FableMappedModel:   " gpt-5.4-high ",
+		ExactModelMappings: map[string]string{"claude-fable-5-1": "gpt-5.2"},
+	}
+	require.Equal(t, "gpt-5.4", group.ResolveMessagesDispatchModel("claude-fable-5"))
+	require.Equal(t, "gpt-5.4", group.ResolveMessagesDispatchModel("Claude-Fable-5-2[1m]"))
+	require.Equal(t, "gpt-5.2", group.ResolveMessagesDispatchModel("claude-fable-5-1"))
+}
+
 func TestGroupResolveMessagesDispatchModel_GrokRequiresCrossClientMapping(t *testing.T) {
 	original := xai.RuntimeModelMappingOptions()
 	t.Cleanup(func() { xai.SetRuntimeModelMappingOptions(original) })
