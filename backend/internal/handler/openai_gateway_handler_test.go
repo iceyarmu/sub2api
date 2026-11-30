@@ -748,6 +748,33 @@ func TestResolveOpenAIMessagesDispatchMappedModel(t *testing.T) {
 	})
 }
 
+func TestGrokMessagesRoute(t *testing.T) {
+	original := xai.RuntimeModelMappingOptions()
+	t.Cleanup(func() { xai.SetRuntimeModelMappingOptions(original) })
+	xai.SetRuntimeModelMappingOptions(xai.ModelMappingOptions{DefaultText: "global-model", EnableCrossClientMap: true})
+
+	group := &service.Group{Platform: service.PlatformGrok}
+	key := &service.APIKey{Group: group}
+	channel := service.ChannelMappingResult{Mapped: true, MappedModel: "channel-alias"}
+	const source = "claude-fable-5-2"
+	account := &service.Account{Platform: service.PlatformGrok, Credentials: map[string]any{
+		"model_mapping": map[string]any{source: "wrong-model", "channel-alias": "grok-4.3", "group-alias": "grok-build-0.1"},
+	}}
+
+	schedule, forward, fallback := openAIMessagesRoute(nil, key, source, channel)
+	require.Equal(t, "channel-alias", schedule)
+	require.Equal(t, schedule, forward)
+	require.Empty(t, fallback)
+	require.Equal(t, "grok-4.3", account.GetMappedModel(forward))
+
+	group.MessagesDispatchModelConfig.FableMappedModel = "group-alias"
+	schedule, forward, fallback = openAIMessagesRoute(nil, key, source, channel)
+	require.Equal(t, "group-alias", schedule)
+	require.Equal(t, schedule, forward)
+	require.Empty(t, fallback)
+	require.Equal(t, "grok-build-0.1", account.GetMappedModel(forward))
+}
+
 func TestOpenAIGatewayMessagesDispatchGateAllowsGrokGroups(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -776,7 +803,7 @@ func TestOpenAIGatewayMessagesDispatchGateAllowsGrokGroups(t *testing.T) {
 		require.Contains(t, rec.Body.String(), "This group does not allow /v1/messages dispatch")
 	})
 
-	t.Run("grok_group_without_dispatch_flag_reaches_gateway_dependencies", func(t *testing.T) {
+	t.Run("grok_group_with_dispatch_flag_reaches_gateway_dependencies", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"grok-4.3","messages":[{"role":"user","content":"hi"}]}`))
@@ -788,7 +815,7 @@ func TestOpenAIGatewayMessagesDispatchGateAllowsGrokGroups(t *testing.T) {
 			Group: &service.Group{
 				ID:                    groupID,
 				Platform:              service.PlatformGrok,
-				AllowMessagesDispatch: false,
+				AllowMessagesDispatch: true,
 			},
 		})
 		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 6102, Concurrency: 1})

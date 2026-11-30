@@ -15,15 +15,19 @@ export interface MessagesDispatchFormState {
 }
 
 export function supportsMessagesDispatchPlatform(platform: string): boolean {
-  return platform === "openai" || platform === "composite";
+  return supportsMessagesDispatchMappings(platform) || platform === "composite";
 }
 
-export function createDefaultMessagesDispatchFormState(): MessagesDispatchFormState {
+export function supportsMessagesDispatchMappings(platform: string): boolean {
+  return platform === "openai" || platform === "grok";
+}
+
+export function createDefaultMessagesDispatchFormState(platform = "openai"): MessagesDispatchFormState {
   return {
     allow_messages_dispatch: false,
-    opus_mapped_model: "gpt-5.4",
-    sonnet_mapped_model: "gpt-5.3-codex",
-    haiku_mapped_model: "gpt-5.4-mini",
+    opus_mapped_model: platform === "grok" ? "" : "gpt-5.4",
+    sonnet_mapped_model: platform === "grok" ? "" : "gpt-5.3-codex",
+    haiku_mapped_model: platform === "grok" ? "" : "gpt-5.4-mini",
     fable_mapped_model: "",
     exact_model_mappings: [],
   };
@@ -31,8 +35,9 @@ export function createDefaultMessagesDispatchFormState(): MessagesDispatchFormSt
 
 export function messagesDispatchConfigToFormState(
   config?: OpenAIMessagesDispatchModelConfig | null,
+  platform = "openai",
 ): MessagesDispatchFormState {
-  const defaults = createDefaultMessagesDispatchFormState();
+  const defaults = createDefaultMessagesDispatchFormState(platform);
   const exactMappings = Object.entries(config?.exact_model_mappings || {})
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([claude_model, target_model]) => ({ claude_model, target_model }));
@@ -64,7 +69,7 @@ export function serializeGroupMessagesDispatch<
   } = form;
 
   const config: OpenAIMessagesDispatchModelConfig | undefined =
-    group.platform === "openai"
+    supportsMessagesDispatchMappings(group.platform)
       ? {
           opus_mapped_model: opus_mapped_model.trim(),
           sonnet_mapped_model: sonnet_mapped_model.trim(),
@@ -83,8 +88,9 @@ export function serializeGroupMessagesDispatch<
 
 export function resetMessagesDispatchFormState(
   target: MessagesDispatchFormState,
+  platform = "openai",
 ): void {
-  const defaults = createDefaultMessagesDispatchFormState();
+  const defaults = createDefaultMessagesDispatchFormState(platform);
   target.allow_messages_dispatch = defaults.allow_messages_dispatch;
   target.opus_mapped_model = defaults.opus_mapped_model;
   target.sonnet_mapped_model = defaults.sonnet_mapped_model;

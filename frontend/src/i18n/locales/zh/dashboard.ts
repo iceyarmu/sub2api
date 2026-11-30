@@ -219,7 +219,7 @@ export default {
         noteWindows:
           '设置 GROK_MODELS_BASE_URL 与 XAI_API_KEY，将完整 config.toml 保存为 %USERPROFILE%\\.grok\\config.toml，运行 grok inspect，再用 /model 选择 grok-4.5（编程场景可用 grok-build-0.1）。',
         claudeNote:
-          '二选一：终端环境变量仅当前会话；~/.claude/settings.json 可持久化。请勿把含 API Key 的文件提交到仓库。',
+          '如需使用分组的 Claude 模型映射，请移除示例中固定为 grok-4.5 的模型变量。终端环境变量对当前会话生效，写入 ~/.claude/settings.json 可长期使用。请勿把含 API Key 的文件提交到仓库。',
         codexNote:
           '导出 SUB2API_API_KEY，将 config.toml 保存到 ~/.codex（可用 mkdir -p ~/.codex）。优先 env_key，勿提交密钥。',
         codexNoteWindows:

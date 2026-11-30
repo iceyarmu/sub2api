@@ -1244,9 +1244,11 @@ export default {
         hint: 'Applies to Messages, Responses, Chat Completions and other requests using this group’s API keys. Sources support a trailing *; exact matches win, then the longest prefix. Matching group rules use the group target, skipping channel and account model name mappings; reasoning effort policies still apply. Unmatched requests keep the existing mapping behavior. Remove all rules to clear.',
       },
       openaiMessages: {
+        grokTitle: 'Grok Messages Dispatch',
+        grokTargetPlaceholder: 'e.g., grok-4.6',
         title: 'OpenAI Messages Dispatch',
         allowDispatch: 'Allow /v1/messages dispatch',
-        allowDispatchHint: 'When enabled, API keys in this OpenAI group can dispatch requests through /v1/messages endpoint',
+        allowDispatchHint: 'When enabled, API keys in this group can dispatch requests through /v1/messages endpoint',
         familyMappingTitle: 'Family Default Mapping',
         familyMappingHint: 'Requests that match the Opus, Sonnet, Haiku, or Fable families will prefer the target model configured here.',
         opusModel: 'Opus Target Model',

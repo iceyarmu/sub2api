@@ -1242,9 +1242,11 @@ export default {
         hint: '用于此分组 API Key 的 Messages、Responses、Chat Completions 等请求。源模型支持末尾 *，精确匹配优先，其次最长前缀；命中时使用分组目标模型，跳过渠道和账号的模型名称映射，推理强度策略仍然生效；未命中时沿用原有映射规则。删除全部规则可清空。',
       },
       openaiMessages: {
+        grokTitle: 'Grok Messages 调度配置',
+        grokTargetPlaceholder: '例如: grok-4.6',
         title: 'OpenAI Messages 调度配置',
         allowDispatch: '允许 /v1/messages 调度',
-        allowDispatchHint: '启用后，此 OpenAI 分组的 API Key 可以通过 /v1/messages 端点调度请求',
+        allowDispatchHint: '启用后，此分组的 API Key 可以通过 /v1/messages 端点调度请求',
         familyMappingTitle: '系列默认映射',
         familyMappingHint: '当请求命中 Opus、Sonnet、Haiku、Fable 系列时，会优先使用这里配置的目标模型。',
         opusModel: 'Opus 映射模型',

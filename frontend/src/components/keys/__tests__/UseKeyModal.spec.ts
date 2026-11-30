@@ -221,6 +221,7 @@ describe('UseKeyModal', () => {
       props: {
         show: true,
         apiKey: 'sk-grok-claude-test',
+        allowMessagesDispatch: true,
         baseUrl: 'https://example.com/v1',
         platform: 'grok'
       },

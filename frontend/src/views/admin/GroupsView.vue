@@ -1596,7 +1596,7 @@
           class="border-t border-gray-200 dark:border-dark-400 pt-4 mt-4"
         >
           <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
-            {{ t("admin.groups.openaiMessages.title") }}
+            {{ t(createForm.platform === "grok" ? "admin.groups.openaiMessages.grokTitle" : "admin.groups.openaiMessages.title") }}
           </h4>
 
           <!-- 允许 Messages 调度开关 -->
@@ -1612,7 +1612,7 @@
 
           <div
             v-if="
-              createForm.platform === 'openai' &&
+              supportsMessagesDispatchMappings(createForm.platform) &&
               createForm.allow_messages_dispatch
             "
             class="mt-3"
@@ -1646,7 +1646,7 @@
                       v-model="createForm.opus_mapped_model"
                       type="text"
                       :placeholder="
-                        t('admin.groups.openaiMessages.opusModelPlaceholder')
+                        t(createForm.platform === 'grok' ? 'admin.groups.openaiMessages.grokTargetPlaceholder' : 'admin.groups.openaiMessages.opusModelPlaceholder')
                       "
                       class="input"
                     />
@@ -1659,7 +1659,7 @@
                       v-model="createForm.sonnet_mapped_model"
                       type="text"
                       :placeholder="
-                        t('admin.groups.openaiMessages.sonnetModelPlaceholder')
+                        t(createForm.platform === 'grok' ? 'admin.groups.openaiMessages.grokTargetPlaceholder' : 'admin.groups.openaiMessages.sonnetModelPlaceholder')
                       "
                       class="input"
                     />
@@ -1672,7 +1672,7 @@
                       v-model="createForm.haiku_mapped_model"
                       type="text"
                       :placeholder="
-                        t('admin.groups.openaiMessages.haikuModelPlaceholder')
+                        t(createForm.platform === 'grok' ? 'admin.groups.openaiMessages.grokTargetPlaceholder' : 'admin.groups.openaiMessages.haikuModelPlaceholder')
                       "
                       class="input"
                     />
@@ -1685,7 +1685,7 @@
                       v-model="createForm.fable_mapped_model"
                       type="text"
                       :placeholder="
-                        t('admin.groups.openaiMessages.fableModelPlaceholder')
+                        t(createForm.platform === 'grok' ? 'admin.groups.openaiMessages.grokTargetPlaceholder' : 'admin.groups.openaiMessages.fableModelPlaceholder')
                       "
                       class="input"
                     />
@@ -1780,9 +1780,7 @@
                             v-model="row.target_model"
                             type="text"
                             :placeholder="
-                              t(
-                                'admin.groups.openaiMessages.targetModelPlaceholder',
-                              )
+                              t(createForm.platform === 'grok' ? 'admin.groups.openaiMessages.grokTargetPlaceholder' : 'admin.groups.openaiMessages.targetModelPlaceholder')
                             "
                             class="input bg-gray-50 focus:bg-white dark:bg-dark-800 dark:focus:bg-dark-900"
                           />
@@ -3223,7 +3221,7 @@
           class="border-t border-gray-200 dark:border-dark-400 pt-4 mt-4"
         >
           <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
-            {{ t("admin.groups.openaiMessages.title") }}
+            {{ t(editForm.platform === "grok" ? "admin.groups.openaiMessages.grokTitle" : "admin.groups.openaiMessages.title") }}
           </h4>
 
           <!-- 允许 Messages 调度开关 -->
@@ -3239,7 +3237,7 @@
 
           <div
             v-if="
-              editForm.platform === 'openai' && editForm.allow_messages_dispatch
+              supportsMessagesDispatchMappings(editForm.platform) && editForm.allow_messages_dispatch
             "
             class="mt-3"
           >
@@ -3272,7 +3270,7 @@
                       v-model="editForm.opus_mapped_model"
                       type="text"
                       :placeholder="
-                        t('admin.groups.openaiMessages.opusModelPlaceholder')
+                        t(editForm.platform === 'grok' ? 'admin.groups.openaiMessages.grokTargetPlaceholder' : 'admin.groups.openaiMessages.opusModelPlaceholder')
                       "
                       class="input"
                     />
@@ -3285,7 +3283,7 @@
                       v-model="editForm.sonnet_mapped_model"
                       type="text"
                       :placeholder="
-                        t('admin.groups.openaiMessages.sonnetModelPlaceholder')
+                        t(editForm.platform === 'grok' ? 'admin.groups.openaiMessages.grokTargetPlaceholder' : 'admin.groups.openaiMessages.sonnetModelPlaceholder')
                       "
                       class="input"
                     />
@@ -3298,7 +3296,7 @@
                       v-model="editForm.haiku_mapped_model"
                       type="text"
                       :placeholder="
-                        t('admin.groups.openaiMessages.haikuModelPlaceholder')
+                        t(editForm.platform === 'grok' ? 'admin.groups.openaiMessages.grokTargetPlaceholder' : 'admin.groups.openaiMessages.haikuModelPlaceholder')
                       "
                       class="input"
                     />
@@ -3311,7 +3309,7 @@
                       v-model="editForm.fable_mapped_model"
                       type="text"
                       :placeholder="
-                        t('admin.groups.openaiMessages.fableModelPlaceholder')
+                        t(editForm.platform === 'grok' ? 'admin.groups.openaiMessages.grokTargetPlaceholder' : 'admin.groups.openaiMessages.fableModelPlaceholder')
                       "
                       class="input"
                     />
@@ -3406,9 +3404,7 @@
                             v-model="row.target_model"
                             type="text"
                             :placeholder="
-                              t(
-                                'admin.groups.openaiMessages.targetModelPlaceholder',
-                              )
+                              t(editForm.platform === 'grok' ? 'admin.groups.openaiMessages.grokTargetPlaceholder' : 'admin.groups.openaiMessages.targetModelPlaceholder')
                             "
                             class="input bg-gray-50 focus:bg-white dark:bg-dark-800 dark:focus:bg-dark-900"
                           />
@@ -4287,6 +4283,7 @@ import {
   serializeGroupMessagesDispatch,
   resetMessagesDispatchFormState,
   supportsMessagesDispatchPlatform,
+  supportsMessagesDispatchMappings,
   type MessagesDispatchMappingRow,
 } from "./groupsMessagesDispatch";
 import {
@@ -6010,7 +6007,7 @@ const handleCreateGroup = async () => {
           i18n: createForm.i18n,
           platform: createForm.platform,
           model_mapping: requestData.model_mapping,
-          ...(createForm.platform === "openai"
+          ...(supportsMessagesDispatchMappings(createForm.platform)
             ? {
                 allow_messages_dispatch: createForm.allow_messages_dispatch,
                 messages_dispatch_model_config: requestData.messages_dispatch_model_config,
@@ -6104,6 +6101,7 @@ const handleEdit = async (group: AdminGroup) => {
   editForm.model_mapping = groupModelMappingToRows(group.model_mapping);
   const messagesDispatchFormState = messagesDispatchConfigToFormState(
     group.messages_dispatch_model_config,
+    group.platform,
   );
   editForm.allow_messages_dispatch =
     group.allow_messages_dispatch ||
@@ -6375,7 +6373,7 @@ const handleUpdateGroup = async () => {
           description: editForm.description,
           i18n: editForm.i18n,
           model_mapping: payload.model_mapping,
-          ...(editForm.platform === "openai"
+          ...(supportsMessagesDispatchMappings(editForm.platform)
             ? {
                 allow_messages_dispatch: editForm.allow_messages_dispatch,
                 messages_dispatch_model_config: payload.messages_dispatch_model_config,
@@ -6685,12 +6683,12 @@ watch(
 
 watch(
   () => createForm.platform,
-  (newVal) => {
+  (newVal, oldVal) => {
     if (!["anthropic", "antigravity"].includes(newVal)) {
       createForm.fallback_group_id_on_invalid_request = null;
     }
-    if (!supportsMessagesDispatchPlatform(newVal)) {
-      resetMessagesDispatchFormState(createForm);
+    if (!supportsMessagesDispatchPlatform(newVal) || newVal === "grok" || oldVal === "grok") {
+      resetMessagesDispatchFormState(createForm, newVal);
     }
     if (!["openai", "anthropic"].includes(newVal)) {
       createForm.model_mapping = [];

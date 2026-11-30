@@ -62,6 +62,25 @@ func TestGroupResolveMessagesDispatchModel_GrokRequiresCrossClientMapping(t *tes
 	require.Empty(t, group.ResolveMessagesDispatchModel("gpt-5.3-codex"))
 }
 
+func TestGrokMessagesDispatchConfiguredMappings(t *testing.T) {
+	original := xai.RuntimeModelMappingOptions()
+	t.Cleanup(func() { xai.SetRuntimeModelMappingOptions(original) })
+	group := &Group{Platform: PlatformGrok, AllowMessagesDispatch: true, MessagesDispatchModelConfig: OpenAIMessagesDispatchModelConfig{
+		FableMappedModel:   "grok-build-0.1",
+		ExactModelMappings: map[string]string{"claude-fable-5": "grok-4.3"},
+	}}
+	sanitizeGroupMessagesDispatchFields(group)
+	require.True(t, group.AllowMessagesDispatch)
+	for _, crossClient := range []bool{false, true} {
+		xai.SetRuntimeModelMappingOptions(xai.ModelMappingOptions{EnableCrossClientMap: crossClient})
+		for source, want := range map[string]string{"claude-fable-5": "grok-4.3", "claude-fable-5-2": "grok-build-0.1"} {
+			target, configured := group.ResolveMessagesDispatchTarget(source)
+			require.True(t, configured)
+			require.Equal(t, want, target)
+		}
+	}
+}
+
 func TestSanitizeGroupMessagesDispatchFields_ClearsNonOpenAIPlatform(t *testing.T) {
 	t.Parallel()
 

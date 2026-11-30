@@ -113,6 +113,34 @@ describe('GroupsView Messages dispatch in simple mode', () => {
     wrapper.unmount()
   })
 
+  it('clears OpenAI defaults when switching to Grok and saves the Grok mapping', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('[data-tour="groups-create-btn"]').trigger('click')
+    await wrapper.get('[data-tour="group-form-name"]').setValue('Grok')
+    const platform = wrapper.findComponent('[data-tour="group-form-platform"]')
+    platform.vm.$emit('update:modelValue', 'openai')
+    await flushPromises()
+    platform.vm.$emit('update:modelValue', 'grok')
+    await flushPromises()
+
+    const form = wrapper.get('#create-group-form')
+    await form.get('[role="switch"]').trigger('click')
+    const targets = form.findAll<HTMLInputElement>('[placeholder="admin.groups.openaiMessages.grokTargetPlaceholder"]')
+    expect(targets.map(input => input.element.value)).toEqual(['', '', '', ''])
+    await targets[3].setValue('grok-build-0.1')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({
+      platform: 'grok', allow_messages_dispatch: true,
+      messages_dispatch_model_config: {
+        opus_mapped_model: '', sonnet_mapped_model: '', haiku_mapped_model: '',
+        fable_mapped_model: 'grok-build-0.1', exact_model_mappings: {},
+      },
+    }))
+    wrapper.unmount()
+  })
+
   it('loads, edits, and disables Messages dispatch in simple mode without losing mappings', async () => {
     const mapping = {
       opus_mapped_model: 'gpt-5.4', sonnet_mapped_model: 'gpt-5.3-codex',

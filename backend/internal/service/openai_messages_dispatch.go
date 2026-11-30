@@ -49,6 +49,8 @@ func claudeMessagesDispatchFamily(model string) string {
 		return ""
 	}
 	switch {
+	case strings.HasPrefix(normalized, "claude-fable-"):
+		return "fable"
 	case strings.Contains(normalized, "opus"):
 		return "opus"
 	case strings.Contains(normalized, "sonnet"):
@@ -61,69 +63,69 @@ func claudeMessagesDispatchFamily(model string) string {
 }
 
 func (g *Group) ResolveMessagesDispatchModel(requestedModel string) string {
+	model, _ := g.ResolveMessagesDispatchTarget(requestedModel)
+	return model
+}
+
+// ResolveMessagesDispatchTarget reports whether the target came from an explicit group rule.
+func (g *Group) ResolveMessagesDispatchTarget(requestedModel string) (string, bool) {
 	if g == nil {
-		return ""
+		return "", false
 	}
 	requestedModel = strings.TrimSpace(requestedModel)
 	if requestedModel == "" {
-		return ""
-	}
-
-	if g.Platform == PlatformGrok {
-		if claudeMessagesDispatchFamily(requestedModel) == "" {
-			return ""
-		}
-		opts := xai.RuntimeModelMappingOptions()
-		if !opts.EnableCrossClientMap {
-			return ""
-		}
-		return xai.ModelMappingWithOptions(opts)["claude-*"]
+		return "", false
 	}
 
 	// 国产供应商 / OpenCode 分组:调度级模型映射不适用(其配置被 sanitize 置空,
 	// 且下方的 gpt-5.x 默认值是 openai 专属,发给这些上游必错)。模型改写完全
 	// 交给账号级 model_mapping;Anthropic 协议上游本身接受 claude-* 模型名。
 	if IsMultiProtocolAPIKeyProvider(g.Platform) {
-		return ""
+		return "", false
 	}
 
 	cfg := normalizeOpenAIMessagesDispatchModelConfig(g.MessagesDispatchModelConfig)
 	if mappedModel := strings.TrimSpace(cfg.ExactModelMappings[requestedModel]); mappedModel != "" {
-		return mappedModel
+		return mappedModel, true
 	}
 
-	if g.Platform == PlatformOpenAI && strings.HasPrefix(strings.ToLower(requestedModel), "claude-fable-") {
-		return cfg.FableMappedModel
-	}
-
-	switch claudeMessagesDispatchFamily(requestedModel) {
+	family := claudeMessagesDispatchFamily(requestedModel)
+	var configured, fallback string
+	switch family {
 	case "opus":
-		if mappedModel := strings.TrimSpace(cfg.OpusMappedModel); mappedModel != "" {
-			return mappedModel
-		}
-		return defaultOpenAIMessagesDispatchOpusMappedModel
+		configured, fallback = cfg.OpusMappedModel, defaultOpenAIMessagesDispatchOpusMappedModel
 	case "sonnet":
-		if mappedModel := strings.TrimSpace(cfg.SonnetMappedModel); mappedModel != "" {
-			return mappedModel
-		}
-		return defaultOpenAIMessagesDispatchSonnetMappedModel
+		configured, fallback = cfg.SonnetMappedModel, defaultOpenAIMessagesDispatchSonnetMappedModel
 	case "haiku":
-		if mappedModel := strings.TrimSpace(cfg.HaikuMappedModel); mappedModel != "" {
-			return mappedModel
-		}
-		return defaultOpenAIMessagesDispatchHaikuMappedModel
+		configured, fallback = cfg.HaikuMappedModel, defaultOpenAIMessagesDispatchHaikuMappedModel
+	case "fable":
+		configured = cfg.FableMappedModel
 	default:
-		return ""
+		return "", false
 	}
+	if configured != "" {
+		return configured, true
+	}
+	if g.Platform == PlatformGrok {
+		opts := xai.RuntimeModelMappingOptions()
+		if opts.EnableCrossClientMap {
+			return xai.ModelMappingWithOptions(opts)["claude-*"], false
+		}
+		return "", false
+	}
+	return fallback, false
 }
 
 func sanitizeGroupMessagesDispatchFields(g *Group) {
 	if g == nil || g.Platform == PlatformOpenAI {
 		return
 	}
+	g.DefaultMappedModel = ""
+	if g.Platform == PlatformGrok {
+		return
+	}
 	if g.Platform != PlatformComposite {
 		g.AllowMessagesDispatch = false
 	}
-	g.DefaultMappedModel = ""
 	g.MessagesDispatchModelConfig = OpenAIMessagesDispatchModelConfig{}
 }

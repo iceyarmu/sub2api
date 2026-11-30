@@ -215,7 +215,7 @@ export default {
         noteWindows:
           'Set GROK_MODELS_BASE_URL and XAI_API_KEY, save the full config.toml as %USERPROFILE%\\.grok\\config.toml, run grok inspect, then /model grok-4.5 (or grok-build-0.1 for coding).',
         claudeNote:
-          'Choose one method: terminal env for this session, or ~/.claude/settings.json for persistence. Do not commit files that contain your API key.',
+          'To use the group’s Claude model mappings, omit the model overrides that pin grok-4.5. Use terminal environment variables for this session or ~/.claude/settings.json for persistence. Do not commit files that contain your API key.',
         codexNote:
           'Export SUB2API_API_KEY, save config.toml under ~/.codex (mkdir -p ~/.codex). Prefer env_key auth; do not commit secrets.',
         codexNoteWindows:
