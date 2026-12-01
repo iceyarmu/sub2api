@@ -591,6 +591,10 @@ export default {
         refreshFailed: '邀请已发送，但剩余次数刷新失败，请重新查询。'
       },
       openaiQuotaReset: {
+        passwordLabel: '管理员密码',
+        passwordPlaceholder: '请输入当前账号密码',
+        passwordRequired: '请输入当前账号密码以确认重置',
+        passwordIncorrect: '密码错误，请重新输入',
         count: '次数',
         points: '点数',
         pointsUnlimited: '无限',

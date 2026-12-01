@@ -116,7 +116,7 @@ func TestScopedAdminRegisteredStatisticsAndOpenAIRoutes(t *testing.T) {
 		{"accounts.usage.read", "POST", "/accounts/usage/batch", `{"account_ids":[1,1]}`, 200},
 		{"openai.quota.read", "GET", "/openai/accounts/1/quota", "", 200},
 		{"openai.quota.read", "POST", "/openai/accounts/1/quota/refresh", "", 200},
-		{"openai.quota.reset", "POST", "/openai/accounts/1/reset-quota", "", 200},
+		{"openai.quota.reset", "POST", "/openai/accounts/1/reset-quota", `{"password":"` + scopedRouteAdminPassword + `"}`, 200},
 		{"openai.referrals.read", "POST", "/openai/accounts/1/referrals/refresh", "", 200},
 		{"openai.referrals.invite", "POST", "/openai/accounts/1/referrals/invite", `{"email":"friend@example.com","program_id":"codex_referral_consumer","confirmed":true}`, 200},
 		{"groups.list.read", "GET", "/groups", "", 200},
@@ -170,7 +170,7 @@ func TestScopedAdminRegisteredStatisticsAndOpenAIRoutes(t *testing.T) {
 				quota := service.NewOpenAIQuotaService(repo, nil, service.NewOpenAITokenProvider(repo, nil, nil), factory, referrals)
 				usage := service.NewAccountUsageService(repo, logs, nil, nil, nil, nil, nil, quota, service.NewUsageCache(), nil, nil)
 				accounts := adminhandler.NewAccountHandler(admin, nil, nil, nil, nil, nil, nil, usage, nil, nil, nil, nil, nil, nil)
-				openai := adminhandler.NewOpenAIOAuthHandler(nil, admin, quota, nil)
+				openai := adminhandler.NewOpenAIOAuthHandler(nil, admin, quota, nil, users)
 				groups := adminhandler.NewGroupHandler(admin, nil, service.NewGroupCapacityService(repo, &scopedRouteCapacityGroups{}, nil, nil, nil))
 				router := gin.New()
 				RegisterAdminRoutes(router.Group("/api/v1"), &handler.Handlers{Admin: &handler.AdminHandlers{Account: accounts, OpenAIOAuth: openai, Group: groups}}, auth, middleware.AuditLogMiddleware(func(c *gin.Context) { c.Next() }), middleware.StepUpAuthMiddleware(func(c *gin.Context) { c.Next() }), nil, nil)

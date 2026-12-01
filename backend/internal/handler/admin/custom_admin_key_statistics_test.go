@@ -212,13 +212,14 @@ func TestScopedAdminMutationResponseRequiresReadPermission(t *testing.T) {
 				svc := &scopedStatisticsAccounts{accounts: map[int64]*service.Account{1: {ID: 1, Platform: "openai", Type: "oauth", GroupIDs: []int64{1}}}}
 				quota := &openAIQuotaWorkflowStub{resetResult: &service.OpenAIQuotaResetResult{Code: "success"}, queryResult: &service.OpenAIQuotaUsage{RateLimitResetCredits: &service.OpenAIRateLimitResetCredits{AvailableCount: 3}, Email: "IDENTITY_SECRET"}}
 				referral := &referralHandlerStub{eligibility: &service.OpenAIReferralEligibility{ShouldShow: true, AvailableInvites: &count}}
-				h := &OpenAIOAuthHandler{adminService: svc, quotaService: quota, referralService: referral, rateLimitService: &openAIAccountStateRecovererStub{}}
+				h := &OpenAIOAuthHandler{adminService: svc, quotaService: quota, referralService: referral, rateLimitService: &openAIAccountStateRecovererStub{}, userService: &resetPasswordVerifierStub{}}
 				action, readAction, path := "openai.quota.reset", "openai.quota.read", "/1/reset"
 				if kind == "invite" {
 					action, readAction, path = "openai.referrals.invite", "openai.referrals.read", "/1/invite"
 				}
 				r := gin.New()
 				r.Use(func(c *gin.Context) {
+					withResetAdminSubject(c)
 					statisticsContext(c, action)
 					if read {
 						p := adminaccess.FromContext(c.Request.Context())
@@ -228,7 +229,7 @@ func TestScopedAdminMutationResponseRequiresReadPermission(t *testing.T) {
 				r.POST("/:id/reset", h.ResetQuota)
 				r.POST("/:id/invite", h.SendReferralInvite)
 				w := httptest.NewRecorder()
-				r.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(`{"email":"friend@example.com","program_id":"codex_referral_consumer","confirmed":true}`)))
+				r.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(`{"password":"`+testResetAdminPassword+`","email":"friend@example.com","program_id":"codex_referral_consumer","confirmed":true}`)))
 				require.Equal(t, 200, w.Code, w.Body.String())
 				require.NotContains(t, w.Body.String(), "IDENTITY_SECRET")
 				if kind == "reset" {

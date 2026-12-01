@@ -12,6 +12,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -24,6 +25,13 @@ type OpenAIOAuthHandler struct {
 	quotaService       openAIQuotaService
 	referralService    openAIReferralService
 	rateLimitService   openAIAccountStateRecoverer
+	userService        adminPasswordVerifier
+}
+
+// adminPasswordVerifier loads the acting admin so their password can be
+// re-verified before a destructive, non-refundable operation.
+type adminPasswordVerifier interface {
+	GetByID(ctx context.Context, id int64) (*service.User, error)
 }
 
 type openAIQuotaService interface {
@@ -86,6 +94,7 @@ func NewOpenAIOAuthHandler(
 	adminService service.AdminService,
 	quotaService *service.OpenAIQuotaService,
 	rateLimitService *service.RateLimitService,
+	userService *service.UserService,
 ) *OpenAIOAuthHandler {
 	h := &OpenAIOAuthHandler{
 		openaiOAuthService: openaiOAuthService,
@@ -100,6 +109,9 @@ func NewOpenAIOAuthHandler(
 	}
 	if rateLimitService != nil {
 		h.rateLimitService = rateLimitService
+	}
+	if userService != nil {
+		h.userService = userService
 	}
 	return h
 }
@@ -602,7 +614,43 @@ func (h *OpenAIOAuthHandler) CreateShadow(c *gin.Context) {
 	response.Success(c, dto.AccountFromServiceShallow(shadow))
 }
 
+// openAIResetPasswordIncorrectReason lets the panel tell a wrong password apart
+// from an upstream failure, so it can keep the confirm dialog open for a retry.
+const openAIResetPasswordIncorrectReason = "OPENAI_RESET_PASSWORD_INCORRECT"
+
+// OpenAIResetQuotaRequest carries the acting admin's current password.
+type OpenAIResetQuotaRequest struct {
+	Password string `json:"password" binding:"required"`
+}
+
+// verifyAdminPassword re-checks the acting admin's password. It writes the
+// error response itself and returns false on any failure (fail closed).
+// Wrong passwords use 400 rather than 401 so the panel's session-expiry
+// handling does not log the admin out.
+func (h *OpenAIOAuthHandler) verifyAdminPassword(c *gin.Context, password string) bool {
+	if h.userService == nil {
+		response.Error(c, http.StatusInternalServerError, "password verification is not available")
+		return false
+	}
+	sub, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "unauthorized")
+		return false
+	}
+	user, err := h.userService.GetByID(c.Request.Context(), sub.UserID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return false
+	}
+	if user == nil || !user.CheckPassword(password) {
+		response.ErrorWithDetails(c, http.StatusBadRequest, "incorrect password", openAIResetPasswordIncorrectReason, nil)
+		return false
+	}
+	return true
+}
+
 // ResetQuota consumes one rate-limit reset credit for an OpenAI account.
+// The acting admin must re-enter their current password.
 // POST /api/v1/admin/openai/accounts/:id/reset-quota
 func (h *OpenAIOAuthHandler) ResetQuota(c *gin.Context) {
 	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -615,6 +663,14 @@ func (h *OpenAIOAuthHandler) ResetQuota(c *gin.Context) {
 	}
 	if h.quotaService == nil {
 		response.BadRequest(c, "openai quota service is not enabled")
+		return
+	}
+	var req OpenAIResetQuotaRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "password is required to reset quota")
+		return
+	}
+	if !h.verifyAdminPassword(c, req.Password) {
 		return
 	}
 	if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {

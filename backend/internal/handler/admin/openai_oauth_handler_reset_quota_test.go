@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -110,12 +111,22 @@ func performOpenAIQuotaResetRequest(t *testing.T, handler *OpenAIOAuthHandler) (
 // with an already-canceled request context (client disconnect simulation).
 func performOpenAIQuotaResetRequestWithContext(t *testing.T, handler *OpenAIOAuthHandler, ctx context.Context) (int, openAIQuotaResetEnvelope) {
 	t.Helper()
+	if handler.userService == nil {
+		handler.userService = &resetPasswordVerifierStub{}
+	}
+	return performOpenAIQuotaResetRequestWithBody(t, handler, ctx, `{"password":"`+testResetAdminPassword+`"}`)
+}
+
+func performOpenAIQuotaResetRequestWithBody(t *testing.T, handler *OpenAIOAuthHandler, ctx context.Context, body string) (int, openAIQuotaResetEnvelope) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	router := gin.New()
+	router.Use(withResetAdminSubject)
 	router.POST("/api/v1/admin/openai/accounts/:id/reset-quota", handler.ResetQuota)
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/admin/openai/accounts/42/reset-quota", nil)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/admin/openai/accounts/42/reset-quota", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
 	if ctx != nil {
 		request = request.WithContext(ctx)
 	}
@@ -504,7 +515,7 @@ func TestOpenAIRefreshQuota_QueryFailureIsReported(t *testing.T) {
 func TestNewOpenAIOAuthHandlerKeepsNilQuotaCapabilitiesGuarded(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	handler := NewOpenAIOAuthHandler(nil, newStubAdminService(), nil, nil)
+	handler := NewOpenAIOAuthHandler(nil, newStubAdminService(), nil, nil, nil)
 	require.Nil(t, handler.quotaService)
 	require.Nil(t, handler.rateLimitService)
 
@@ -526,4 +537,53 @@ func TestNewOpenAIOAuthHandlerKeepsNilQuotaCapabilitiesGuarded(t *testing.T) {
 		router.ServeHTTP(recorder, httptest.NewRequest(tc.method, tc.path, nil))
 		require.Equal(t, http.StatusBadRequest, recorder.Code, "%s %s", tc.method, tc.path)
 	}
+}
+
+func TestOpenAIResetQuota_RequiresCorrectAdminPassword(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"missing body", ``},
+		{"empty password", `{"password":""}`},
+		{"wrong password", `{"password":"wrong"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			quota := successfulOpenAIQuotaWorkflowStub()
+			handler := &OpenAIOAuthHandler{
+				adminService: recoveredAccountStub(),
+				quotaService: quota,
+				userService:  &resetPasswordVerifierStub{},
+			}
+
+			status, _ := performOpenAIQuotaResetRequestWithBody(t, handler, nil, tc.body)
+
+			require.Equal(t, http.StatusBadRequest, status)
+			require.Zero(t, quota.resetCalls, "credit must not be consumed without a verified password")
+		})
+	}
+
+	t.Run("password lookup failure fails closed", func(t *testing.T) {
+		quota := successfulOpenAIQuotaWorkflowStub()
+		handler := &OpenAIOAuthHandler{
+			adminService: recoveredAccountStub(),
+			quotaService: quota,
+			userService:  &resetPasswordVerifierStub{err: errors.New("db down")},
+		}
+
+		status, _ := performOpenAIQuotaResetRequestWithBody(t, handler, nil, `{"password":"`+testResetAdminPassword+`"}`)
+
+		require.GreaterOrEqual(t, status, http.StatusBadRequest)
+		require.Zero(t, quota.resetCalls)
+	})
+
+	t.Run("unwired verifier fails closed", func(t *testing.T) {
+		quota := successfulOpenAIQuotaWorkflowStub()
+		handler := &OpenAIOAuthHandler{adminService: recoveredAccountStub(), quotaService: quota}
+
+		status, _ := performOpenAIQuotaResetRequestWithBody(t, handler, nil, `{"password":"`+testResetAdminPassword+`"}`)
+
+		require.Equal(t, http.StatusInternalServerError, status)
+		require.Zero(t, quota.resetCalls)
+	})
 }

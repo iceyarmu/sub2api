@@ -175,8 +175,35 @@
       :cancel-text="t('common.cancel')"
       danger
       @confirm="confirmReset"
-      @cancel="showResetConfirm = false"
-    />
+      @cancel="closeResetConfirm"
+    >
+      <div>
+        <label
+          for="openai-reset-password"
+          class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300"
+        >
+          {{ t('admin.accounts.openaiQuotaReset.passwordLabel') }}
+        </label>
+        <input
+          id="openai-reset-password"
+          v-model="resetPassword"
+          type="password"
+          autocomplete="current-password"
+          data-testid="reset-password-input"
+          :disabled="resetting"
+          :placeholder="t('admin.accounts.openaiQuotaReset.passwordPlaceholder')"
+          class="input w-full"
+          @keyup.enter="confirmReset"
+        />
+        <p
+          v-if="resetPasswordError"
+          data-testid="reset-password-error"
+          class="mt-1 text-xs text-red-600 dark:text-red-400"
+        >
+          {{ resetPasswordError }}
+        </p>
+      </div>
+    </ConfirmDialog>
   </div>
 </template>
 
@@ -214,6 +241,8 @@ const cachedData = ref<OpenAIQuotaUsage | null>(null)
 const resetMessage = ref<string | null>(null)
 const resetWarning = ref<string | null>(null)
 const showResetConfirm = ref(false)
+const resetPassword = ref('')
+const resetPasswordError = ref<string | null>(null)
 const showResetCreditDetails = ref(false)
 const creditsCacheWarning = ref(false)
 
@@ -469,16 +498,32 @@ const openResetConfirm = () => {
     error.value = t('admin.accounts.openaiQuotaReset.noCreditsAvailable')
     return
   }
+  resetPassword.value = ''
+  resetPasswordError.value = null
   showResetConfirm.value = true
 }
 
-const confirmReset = async () => {
+const closeResetConfirm = () => {
+  if (resetting.value) return
   showResetConfirm.value = false
+  resetPassword.value = ''
+  resetPasswordError.value = null
+}
+
+const PASSWORD_INCORRECT_REASON = 'OPENAI_RESET_PASSWORD_INCORRECT'
+
+const confirmReset = async () => {
   if (resetting.value) return
   if (!canReset.value) {
+    showResetConfirm.value = false
     error.value = t('admin.accounts.openaiQuotaReset.noCreditsAvailable')
     return
   }
+  if (!resetPassword.value) {
+    resetPasswordError.value = t('admin.accounts.openaiQuotaReset.passwordRequired')
+    return
+  }
+  resetPasswordError.value = null
   resetting.value = true
   const accountID = props.account.id
   creditsCacheWarning.value = false
@@ -486,7 +531,9 @@ const confirmReset = async () => {
   resetMessage.value = null
   resetWarning.value = null
   try {
-    const result: OpenAIQuotaResetResult = await resetOpenAIQuota(accountID)
+    const result: OpenAIQuotaResetResult = await resetOpenAIQuota(accountID, resetPassword.value)
+    showResetConfirm.value = false
+    resetPassword.value = ''
     if (props.account.id !== accountID) return
     updateCredits(result.quota ?? null)
     showResetCreditDetails.value = false
@@ -514,7 +561,15 @@ const confirmReset = async () => {
     }
   } catch (e) {
     if (props.account.id !== accountID) return
-    error.value = extractErrorMessage(e)
+    if ((e as { reason?: string })?.reason === PASSWORD_INCORRECT_REASON) {
+      // Nothing was consumed: keep the dialog open so the admin can retry.
+      resetPasswordError.value = t('admin.accounts.openaiQuotaReset.passwordIncorrect')
+      resetPassword.value = ''
+    } else {
+      showResetConfirm.value = false
+      resetPassword.value = ''
+      error.value = extractErrorMessage(e)
+    }
   } finally {
     if (props.account.id === accountID) resetting.value = false
   }
@@ -534,6 +589,8 @@ watch(
     loading.value = false
     resetting.value = false
     showResetConfirm.value = false
+    resetPassword.value = ''
+    resetPasswordError.value = null
     showResetCreditDetails.value = false
   }
 )

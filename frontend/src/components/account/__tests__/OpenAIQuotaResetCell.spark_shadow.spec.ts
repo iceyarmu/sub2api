@@ -152,7 +152,7 @@ describe('OpenAIQuotaResetCell — Codex 点数', () => {
 describe('OpenAIQuotaResetCell — 外审 F6:影子禁用重置', () => {
   it('影子账号(parent_account_id 非空)的 reset 按钮被禁用且提示在母账号重置', () => {
     const account = makeAccount({ parent_account_id: 100 })
-    const wrapper = mount(OpenAIQuotaResetCell, { props: { account } })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account }, global: { stubs: { teleport: true } } })
 
     const btn = resetButton(wrapper)
     expect(btn.attributes('disabled')).toBeDefined()
@@ -162,7 +162,7 @@ describe('OpenAIQuotaResetCell — 外审 F6:影子禁用重置', () => {
 
   it('普通账号(无 parent_account_id)未查询时禁用原因是「需先查询」而非影子提示', () => {
     const account = makeAccount({ parent_account_id: null })
-    const wrapper = mount(OpenAIQuotaResetCell, { props: { account } })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account }, global: { stubs: { teleport: true } } })
 
     const btn = resetButton(wrapper)
     // 未加载数据时本就 disabled(无次数),但提示语必须是 needQuery,不得是 shadow 提示。
@@ -183,7 +183,7 @@ describe('OpenAIQuotaResetCell — 外审 F6:影子禁用重置', () => {
         },
       },
     })
-    const wrapper = mount(OpenAIQuotaResetCell, { props: { account } })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account }, global: { stubs: { teleport: true } } })
 
     expect(refreshOpenAIQuota).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('admin.accounts.openaiQuotaReset.count')
@@ -203,7 +203,7 @@ describe('OpenAIQuotaResetCell — 外审 F6:影子禁用重置', () => {
         },
       },
     })
-    const wrapper = mount(OpenAIQuotaResetCell, { props: { account } })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account }, global: { stubs: { teleport: true } } })
 
     expect(wrapper.text()).not.toContain('admin.accounts.openaiQuotaReset.expiresAt:')
     const btn = resetButton(wrapper)
@@ -225,7 +225,7 @@ describe('OpenAIQuotaResetCell — 外审 F6:影子禁用重置', () => {
         },
       },
     })
-    const wrapper = mount(OpenAIQuotaResetCell, { props: { account } })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account }, global: { stubs: { teleport: true } } })
 
     expect(wrapper.text()).toContain('admin.accounts.openaiQuotaReset.count1')
     expect(wrapper.text()).not.toContain('+1')
@@ -248,7 +248,7 @@ describe('OpenAIQuotaResetCell — 外审 F6:影子禁用重置', () => {
     })
 
     const account = makeAccount({ parent_account_id: null })
-    const wrapper = mount(OpenAIQuotaResetCell, { props: { account } })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account }, global: { stubs: { teleport: true } } })
 
     await wrapper.findAll('button')[0].trigger('click')
     await flushPromises()
@@ -283,7 +283,7 @@ describe('OpenAIQuotaResetCell — 外审 F6:影子禁用重置', () => {
     })
 
     const account = makeAccount({ parent_account_id: null })
-    const wrapper = mount(OpenAIQuotaResetCell, { props: { account } })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account }, global: { stubs: { teleport: true } } })
 
     await wrapper.findAll('button')[0].trigger('click')
     await flushPromises()
@@ -304,7 +304,7 @@ describe('OpenAIQuotaResetCell — 外审 F6:影子禁用重置', () => {
     })
 
     const account = makeAccount({ parent_account_id: null })
-    const wrapper = mount(OpenAIQuotaResetCell, { props: { account } })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account }, global: { stubs: { teleport: true } } })
 
     await wrapper.findAll('button')[0].trigger('click')
     await flushPromises()
@@ -345,13 +345,14 @@ describe('OpenAIQuotaResetCell — 外审 F6:影子禁用重置', () => {
         },
       },
     })
-    const wrapper = mount(OpenAIQuotaResetCell, { props: { account } })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account }, global: { stubs: { teleport: true } } })
 
     await resetButton(wrapper).trigger('click')
+    await wrapper.get('[data-testid="reset-password-input"]').setValue('secret-pw')
     wrapper.findComponent(ConfirmDialog).vm.$emit('confirm')
     await flushPromises()
 
-    expect(resetOpenAIQuota).toHaveBeenCalledWith(1)
+    expect(resetOpenAIQuota).toHaveBeenCalledWith(1, 'secret-pw')
     expect(refreshOpenAIQuota).not.toHaveBeenCalled()
     expect(wrapper.get('[data-testid="codex-credits"]').text()).toContain('999.25')
     expect(wrapper.text()).not.toContain('admin.accounts.openaiQuotaReset.expiresAt:')
@@ -385,9 +386,10 @@ describe('OpenAIQuotaResetCell — 外审 F6:影子禁用重置', () => {
         },
       },
     })
-    const wrapper = mount(OpenAIQuotaResetCell, { props: { account } })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account }, global: { stubs: { teleport: true } } })
 
     await resetButton(wrapper).trigger('click')
+    await wrapper.get('[data-testid="reset-password-input"]').setValue('secret-pw')
     wrapper.findComponent(ConfirmDialog).vm.$emit('confirm')
     await flushPromises()
 
@@ -418,15 +420,65 @@ describe('OpenAIQuotaResetCell — 外审 F6:影子禁用重置', () => {
         },
       },
     })
-    const wrapper = mount(OpenAIQuotaResetCell, { props: { account } })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account }, global: { stubs: { teleport: true } } })
 
     await resetButton(wrapper).trigger('click')
+    await wrapper.get('[data-testid="reset-password-input"]').setValue('secret-pw')
     wrapper.findComponent(ConfirmDialog).vm.$emit('confirm')
     await flushPromises()
 
     expect(refreshOpenAIQuota).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('admin.accounts.openaiQuotaReset.resetAccountRecoveryFailed')
     expect(resetButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(wrapper.emitted('account-updated')).toBeUndefined()
+    wrapper.unmount()
+  })
+})
+
+describe('OpenAIQuotaResetCell 重置需要密码', () => {
+  const resettableAccount = () =>
+    makeAccount({
+      parent_account_id: null,
+      extra: {
+        codex_reset_credit_snapshot: {
+          available_count: 1,
+          credits: [{ expires_at: FUTURE_EXPIRY_EARLY }],
+        },
+      },
+    })
+
+  it('未输入密码时不调用接口并提示', async () => {
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account: resettableAccount() }, global: { stubs: { teleport: true } } })
+
+    await resetButton(wrapper).trigger('click')
+    wrapper.findComponent(ConfirmDialog).vm.$emit('confirm')
+    await flushPromises()
+
+    expect(resetOpenAIQuota).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="reset-password-error"]').text()).toContain(
+      'admin.accounts.openaiQuotaReset.passwordRequired'
+    )
+    wrapper.unmount()
+  })
+
+  it('密码错误时保留确认框并提示错误', async () => {
+    vi.mocked(resetOpenAIQuota).mockRejectedValue({
+      status: 400,
+      message: 'incorrect password',
+      reason: 'OPENAI_RESET_PASSWORD_INCORRECT',
+    })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account: resettableAccount() }, global: { stubs: { teleport: true } } })
+
+    await resetButton(wrapper).trigger('click')
+    await wrapper.get('[data-testid="reset-password-input"]').setValue('wrong')
+    wrapper.findComponent(ConfirmDialog).vm.$emit('confirm')
+    await flushPromises()
+
+    expect(resetOpenAIQuota).toHaveBeenCalledWith(1, 'wrong')
+    expect(wrapper.findComponent(ConfirmDialog).props('show')).toBe(true)
+    expect(wrapper.get('[data-testid="reset-password-error"]').text()).toContain(
+      'admin.accounts.openaiQuotaReset.passwordIncorrect'
+    )
     expect(wrapper.emitted('account-updated')).toBeUndefined()
     wrapper.unmount()
   })
@@ -453,7 +505,7 @@ describe('OpenAIQuotaResetCell 自动用卡运行态', () => {
         },
       },
     })
-    const wrapper = mount(OpenAIQuotaResetCell, { props: { account } })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account }, global: { stubs: { teleport: true } } })
     const state = wrapper.get('[data-testid="auto-reset-credit-state"]')
     expect(state.text()).toContain(`admin.accounts.openaiQuotaReset.autoStatus.${labelKey}`)
     expect(state.text()).toContain('5h')
@@ -468,7 +520,7 @@ describe('OpenAIQuotaResetCell 自动用卡运行态', () => {
         codex_auto_reset_credit_state: { status: 'success', available_count: 1 },
       },
     })
-    const wrapper = mount(OpenAIQuotaResetCell, { props: { account } })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account }, global: { stubs: { teleport: true } } })
     expect(wrapper.find('[data-testid="auto-reset-credit-state"]').exists()).toBe(false)
     wrapper.unmount()
   })

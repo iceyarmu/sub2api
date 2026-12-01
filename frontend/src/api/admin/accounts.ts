@@ -1004,11 +1004,14 @@ export async function sendOpenAIReferralInvite(
  * upstream re-query, so it needs a larger budget than the default client
  * timeout: aborting locally would report a successful consumption as a failure
  * and invite a retry that spends a second credit.
+ *
+ * The acting admin's current password is required and verified server-side
+ * before any credit is consumed.
  */
-export async function resetOpenAIQuota(id: number): Promise<OpenAIQuotaResetResult> {
+export async function resetOpenAIQuota(id: number, password: string): Promise<OpenAIQuotaResetResult> {
   const { data } = await apiClient.post<OpenAIQuotaResetResult>(
     `/admin/openai/accounts/${id}/reset-quota`,
-    undefined,
+    { password },
     { timeout: 90_000 }
   )
   return data

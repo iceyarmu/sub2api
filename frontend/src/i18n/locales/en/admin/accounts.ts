@@ -1816,6 +1816,10 @@ export default {
         refreshFailed: 'The invitation was sent, but remaining capacity could not be refreshed. Query again.'
       },
       openaiQuotaReset: {
+        passwordLabel: 'Password',
+        passwordPlaceholder: 'Enter your current password',
+        passwordRequired: 'Enter your current password to confirm the reset',
+        passwordIncorrect: 'Incorrect password, please try again',
         count: 'Resets',
         points: 'Points',
         pointsUnlimited: 'Unlimited',

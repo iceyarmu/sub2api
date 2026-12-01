@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,8 +45,20 @@ func (*scopedRouteModelSettings) Get(context.Context, string) (*service.Setting,
 	return nil, service.ErrSettingNotFound
 }
 
+const scopedRouteAdminPassword = "route-admin-password"
+
+var (
+	scopedRouteAdminHashOnce sync.Once
+	scopedRouteAdminHash     string
+)
+
 func (*scopedRouteUsers) GetByID(context.Context, int64) (*service.User, error) {
-	return &service.User{ID: 9, Role: service.RoleAdmin, Status: service.StatusActive}, nil
+	scopedRouteAdminHashOnce.Do(func() {
+		u := &service.User{}
+		_ = u.SetPassword(scopedRouteAdminPassword)
+		scopedRouteAdminHash = u.PasswordHash
+	})
+	return &service.User{ID: 9, Role: service.RoleAdmin, Status: service.StatusActive, PasswordHash: scopedRouteAdminHash}, nil
 }
 func (*scopedRouteUsers) GetUserAvatar(context.Context, int64) (*service.UserAvatar, error) {
 	return nil, nil
