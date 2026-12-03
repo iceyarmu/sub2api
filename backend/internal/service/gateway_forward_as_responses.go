@@ -119,6 +119,13 @@ func (s *GatewayService) ForwardAsResponses(
 		anthropicBody = s.applyClaudeCodeOAuthMimicryToBody(ctx, c, account, anthropicBody, anthropicReq.System, mappedModel)
 	}
 
+	if s.shouldInjectAnthropicCacheTTL1h(ctx, account) {
+		// Responses clients (e.g. Codex) never send cache_control, so message
+		// breakpoints must be added here for the 1h TTL to take effect.
+		anthropicBody = addMessageCacheBreakpoints(anthropicBody)
+		anthropicBody = injectAnthropicCacheControlTTL1h(anthropicBody)
+	}
+
 	// 7. Enforce cache_control block limit
 	anthropicBody = enforceCacheControlLimit(anthropicBody)
 

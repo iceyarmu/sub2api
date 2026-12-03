@@ -54,9 +54,6 @@ func TestAnthropicGroupModelMappingForwarding(t *testing.T) {
 					want := "claude-sonnet-4-6"
 					if requested == "unmatched" {
 						want = "claude-opus-4-6"
-						if endpoint == "responses" && accountType != AccountTypeAPIKey {
-							want = requested // Preserve the existing OAuth Responses behavior on a miss.
-						}
 					}
 					group := &Group{ID: 7, Platform: PlatformAnthropic, ModelMapping: map[string]string{
 						"alias": "claude-sonnet-4-6", "alias-*": "claude-sonnet-4-6", "claude-sonnet-4-6": "claude-sonnet-4-6",
