@@ -112,7 +112,7 @@ func sanitizeGrokResponsesModelInput(body []byte) ([]byte, error) {
 				role = "user"
 				item["role"] = role
 			}
-			content, keep := sanitizeGrokMessageContent(item["content"])
+			content, keep := sanitizeGrokMessageContent(item["content"], role)
 			if !keep {
 				continue
 			}
@@ -471,7 +471,7 @@ func firstNonNilGrokJSONValue(values ...any) any {
 	return nil
 }
 
-func sanitizeGrokMessageContent(content any) (any, bool) {
+func sanitizeGrokMessageContent(content any, role string) (any, bool) {
 	switch value := content.(type) {
 	case nil:
 		return nil, false
@@ -479,6 +479,7 @@ func sanitizeGrokMessageContent(content any) (any, bool) {
 		return value, strings.TrimSpace(value) != ""
 	case []any:
 		filtered := make([]any, 0, len(value))
+		hasEncrypted := false
 		for _, rawPart := range value {
 			part, ok := rawPart.(map[string]any)
 			if !ok {
@@ -488,6 +489,11 @@ func sanitizeGrokMessageContent(content any) (any, bool) {
 				continue
 			}
 			switch strings.ToLower(strings.TrimSpace(grokStringValue(part["type"]))) {
+			case "encrypted_content":
+				// OpenAI replay fragments are not xAI message parts (422).
+				// Keep visible siblings and leave reasoning items untouched.
+				hasEncrypted = true
+				continue
 			case "text", "input_text", "output_text":
 				if strings.TrimSpace(grokStringValue(part["text"])) == "" {
 					continue
@@ -498,6 +504,11 @@ func sanitizeGrokMessageContent(content any) (any, bool) {
 				}
 			}
 			filtered = append(filtered, part)
+		}
+		if hasEncrypted && len(filtered) == 0 && role != "assistant" {
+			// Allow normal provider rejection/failover instead of silently
+			// discarding an entire instruction or user request.
+			return value, true
 		}
 		return filtered, len(filtered) > 0
 	default:

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -30,6 +31,8 @@ const (
 	grokRateLimitMaxAdaptiveCooldown       = time.Hour
 	grokRateLimitBackoffQuietPeriod        = time.Hour
 )
+
+var grokDecoderInputPath = regexp.MustCompile(`\b(?:input|messages)\[[0-9]{1,9}\](?:\.content\[[0-9]{1,9}\])?`)
 
 func (s *OpenAIGatewayService) forwardGrokResponses(
 	ctx context.Context,
@@ -161,7 +164,16 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 	if resp.StatusCode >= 400 {
 		respBody := s.readUpstreamErrorBody(resp)
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
-		upstreamMsg := sanitizeUpstreamErrorMessage(extractUpstreamErrorMessage(respBody))
+		var upstreamMsg string
+		if isGrokDecoderCompatibilityError(resp.StatusCode, respBody) {
+			// Decoder errors can echo user content. Only retain the field path.
+			upstreamMsg = "xAI could not decode the request input (422)"
+			if path := grokDecoderInputPath.Find(respBody); path != nil {
+				upstreamMsg = fmt.Sprintf("xAI could not decode %s (422)", path)
+			}
+		} else {
+			upstreamMsg = sanitizeUpstreamErrorMessage(extractUpstreamErrorMessage(respBody))
+		}
 		if upstreamMsg == "" {
 			upstreamMsg = fmt.Sprintf("xAI upstream returned status %d", resp.StatusCode)
 		}
@@ -560,6 +572,27 @@ func patchGrokResponsesBodyBase(body []byte, upstreamModel string) ([]byte, erro
 	out, err = sanitizeGrokResponsesModelCapabilities(out, upstreamModel)
 	if err != nil {
 		return nil, err
+	}
+	// Codex requests encrypted output for OpenAI replay. xAI only supports
+	// reasoning.encrypted_content here and rejects output.encrypted_content.
+	if include := gjson.GetBytes(out, "include"); include.IsArray() {
+		items := include.Array()
+		kept := make([]json.RawMessage, 0, len(items))
+		for _, item := range items {
+			if item.String() != "output.encrypted_content" {
+				kept = append(kept, json.RawMessage(item.Raw))
+			}
+		}
+		if len(kept) != len(items) {
+			if len(kept) == 0 {
+				out, err = sjson.DeleteBytes(out, "include")
+			} else {
+				out, err = sjson.SetBytes(out, "include", kept)
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	for _, unsupportedField := range []string{"prompt_cache_retention", "safety_identifier", "metadata"} {
 		if gjson.GetBytes(out, unsupportedField).Exists() {

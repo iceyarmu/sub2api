@@ -10,6 +10,20 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestPatchGrokResponsesBodyCodexEncryptedParts(t *testing.T) {
+	body := []byte(`{"include":["output.encrypted_content"],"input":[
+		{"type":"reasoning","summary":[],"encrypted_content":"reasoning-state"},
+		{"type":"message","role":"assistant","content":[{"type":"encrypted_content","encrypted_content":"replay"}]},
+		{"type":"message","role":"user","content":[{"type":"encrypted_content","encrypted_content":"only-input"}]}
+	]}`)
+	patched, err := patchGrokResponsesBody(body, "grok-4.7")
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(patched, "include").Exists())
+	require.Len(t, gjson.GetBytes(patched, "input").Array(), 2)
+	require.Equal(t, "reasoning-state", gjson.GetBytes(patched, "input.0.encrypted_content").String())
+	require.JSONEq(t, gjson.GetBytes(body, "input.2").Raw, gjson.GetBytes(patched, "input.1").Raw)
+}
+
 func TestSanitizeGrokResponsesModelInputAgentMessage(t *testing.T) {
 	tests := []struct {
 		name    string

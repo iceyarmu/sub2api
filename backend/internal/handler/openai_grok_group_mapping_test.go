@@ -22,6 +22,46 @@ import (
 
 var mixedGrokAccountID atomic.Int64
 
+func TestOpenAIGrokPoolSolCodexReplay(t *testing.T) {
+	accounts := solToolsTestAccounts(true, true)
+	accounts[0].ID = 776800 + mixedGrokAccountID.Add(2)
+	accounts[0].Platform = service.PlatformGrok
+	accounts[0].Credentials["model_mapping"] = map[string]any{"grok-4.7": "grok-4.7"}
+	delete(accounts[1].Credentials, "model_mapping")
+	body := `{"model":"gpt-6.2-sol","include":["reasoning.encrypted_content","output.encrypted_content"],"input":[
+		{"type":"message","role":"developer","content":[{"type":"input_text","text":"Respond briefly."},{"type":"encrypted_content","encrypted_content":"opaque"}]},
+		{"type":"message","role":"user","content":"Hello"},
+		{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Hi"},{"type":"encrypted_content","encrypted_content":"opaque"}]},
+		{"type":"message","role":"user","content":"Reply only OK."}]}`
+	upstream := newAstraProCapturedUpstream(
+		&http.Response{StatusCode: http.StatusUnprocessableEntity, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(
+			`{"error":"Failed to deserialize input[2]: data did not match any variant of untagged enum ModelInput, received private-input"}`))},
+		&http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(solToolsTestResponse))},
+	)
+	h, _ := newSolToolsFailoverHandler(t, accounts, upstream)
+	c, rec := newAstraProFailoverContext(t, body)
+	key, _ := middleware.GetAPIKeyFromContext(c)
+	key.Group.ModelMapping = map[string]string{"gpt-*-sol": "grok-4.7"}
+	h.Responses(c)
+	_, ids, bodies := upstream.snapshot()
+	require.Equal(t, []int64{accounts[0].ID, accounts[1].ID}, ids, rec.Body.String())
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	events, _ := c.Get(service.OpsUpstreamErrorsKey)
+	failures, _ := events.([]*service.OpsUpstreamErrorEvent)
+	require.Len(t, failures, 1)
+	require.Equal(t, "failover", failures[0].Kind)
+	require.Contains(t, failures[0].Message, "input[2]")
+	require.NotContains(t, failures[0].Message, "private-input")
+	require.Equal(t, "grok-4.7", gjson.GetBytes(bodies[0], "model").String())
+	require.JSONEq(t, `["reasoning.encrypted_content"]`, gjson.GetBytes(bodies[0], "include").Raw)
+	require.NotContains(t, string(bodies[0]), "opaque")
+	require.Equal(t, "Respond briefly.", gjson.GetBytes(bodies[0], "input.0.content.0.text").String())
+	require.Equal(t, "Hi", gjson.GetBytes(bodies[0], "input.2.content").String())
+	for _, field := range []string{"model", "include", "input"} {
+		require.JSONEq(t, gjson.Get(body, field).Raw, gjson.GetBytes(bodies[1], field).Raw, field)
+	}
+}
+
 // Exercise the actual handler, scheduler and protocol adapter with captured
 // HTTP requests. Deliberately give both accounts a conflicting alias.
 func TestOpenAIGrokPoolForward(t *testing.T) {
