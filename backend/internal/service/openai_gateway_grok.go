@@ -565,6 +565,10 @@ func patchGrokResponsesBodyBase(body []byte, upstreamModel string) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
+	out, err = sanitizeGrokResponsesInput(out)
+	if err != nil {
+		return nil, err
+	}
 	out, err = normalizeGrokResponsesReasoningEffort(out, upstreamModel)
 	if err != nil {
 		return nil, err
@@ -627,10 +631,6 @@ func patchGrokResponsesBodyBase(body []byte, upstreamModel string) ([]byte, erro
 		return nil, err
 	}
 	out, err = convertOpenAICompactInputsForGrok(out)
-	if err != nil {
-		return nil, err
-	}
-	out, err = sanitizeGrokResponsesInput(out)
 	if err != nil {
 		return nil, err
 	}
@@ -857,12 +857,11 @@ func deleteJSONFields(value any, fields map[string]struct{}) bool {
 	}
 }
 
-// additional_tools is a Codex/Responses Lite private input carrier. xAI's
-// Responses schema rejects the carrier itself, but accepts supported tools at
-// the top level. Preserve top-level order, append newly discovered tools in
-// carrier order, then let sanitizeGrokResponsesTools filter unsupported types.
+// xAI rejects Codex's additional_tools and configuration_update input items.
+// Promote their settings before applying Grok's model-specific limits.
 func sanitizeGrokResponsesInput(body []byte) ([]byte, error) {
-	if !bytes.Contains(body, []byte(`"additional_tools"`)) {
+	if !bytes.Contains(body, []byte(`"additional_tools"`)) &&
+		!bytes.Contains(body, []byte(responsesConfigurationUpdate)) && !JSONMayEscapePlainASCII(body) {
 		return body, nil
 	}
 	input := gjson.GetBytes(body, "input")
@@ -892,8 +891,18 @@ func sanitizeGrokResponsesInput(body []byte) ([]byte, error) {
 	}
 
 	promoted := false
+	var effort string
 	for _, item := range rawItems {
-		if strings.TrimSpace(item.Get("type").String()) == "additional_tools" {
+		itemType := item.Get("type").Str
+		if itemType == responsesConfigurationUpdate {
+			// Codex retains historical updates. Only the last recognized
+			// effort overrides the cached top-level value for this turn.
+			if value := normalizeReasoningEffortMappingSource(item.Get("reasoning.effort").Str); value != "" {
+				effort = value
+			}
+			continue
+		}
+		if strings.TrimSpace(itemType) == "additional_tools" {
 			tools := item.Get("tools")
 			if tools.IsArray() {
 				for _, tool := range tools.Array() {
@@ -914,8 +923,25 @@ func sanitizeGrokResponsesInput(body []byte) ([]byte, error) {
 		return nil, err
 	}
 	body, err = sjson.SetRawBytes(body, "input", encoded)
-	if err != nil || !promoted {
-		return body, err
+	if err != nil {
+		return nil, err
+	}
+	if effort != "" {
+		body, err = sjson.SetBytes(body, "reasoning.effort", effort)
+		if err != nil {
+			return nil, err
+		}
+		for _, alias := range []string{"reasoning_effort", "reasoningEffort"} {
+			if gjson.GetBytes(body, alias).Exists() {
+				body, err = sjson.DeleteBytes(body, alias)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	if !promoted {
+		return body, nil
 	}
 	encodedTools, err := json.Marshal(mergedTools)
 	if err != nil {

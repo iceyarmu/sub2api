@@ -185,6 +185,37 @@ func TestPatchGrokResponsesBodyPreservesGrok105StructuredFunctionOutputImages(t 
 	require.Equal(t, "data:image/png;base64,QUE=", gjson.GetBytes(patched, "input.2.content.1.image_url").String())
 }
 
+func TestGrokResponsesConfigurationUpdates(t *testing.T) {
+	t.Parallel()
+	const original = `{
+		"model":"gpt-6.2-sol",
+		"reasoning":{"effort":"low","summary":"auto"},
+		"reasoning_effort":"low","reasoningEffort":"low",
+		"input":[
+			{"type":"additional_tools","tools":[{"type":"function","name":"lookup"}]},
+			{"type":"configuration_update","reasoning":{"effort":"medium"}},
+			{"type":"message","role":"user","content":"configuration_update"},
+			{"type":"configuration_update","reasoning":{"effort":"xhigh"}},
+			{"type":"configuration_update","text":{"verbosity":"low"}},
+			{"type":"configuration_update","reasoning":{"effort":"unknown"}}
+		]
+	}`
+	for model, want := range map[string]string{"grok-4.7": "xhigh", "grok-4.5": "high", "grok-composer": ""} {
+		body := []byte(original)
+		patched, err := patchGrokResponsesBody(body, model)
+		require.NoError(t, err)
+		require.Equal(t, original, string(body))
+		require.JSONEq(t, `[{"type":"message","role":"user","content":"configuration_update"}]`, gjson.GetBytes(patched, "input").Raw)
+		require.Equal(t, "lookup", gjson.GetBytes(patched, "tools.0.name").String())
+		require.Equal(t, want, gjson.GetBytes(patched, "reasoning.effort").String(), model)
+		require.False(t, gjson.GetBytes(patched, "reasoning_effort").Exists())
+		require.False(t, gjson.GetBytes(patched, "reasoningEffort").Exists())
+		if want != "" {
+			require.Equal(t, "auto", gjson.GetBytes(patched, "reasoning.summary").String())
+		}
+	}
+}
+
 func TestPatchGrokResponsesBodySanitizesComposerReasoningParameters(t *testing.T) {
 	t.Parallel()
 

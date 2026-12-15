@@ -32,7 +32,8 @@ func TestOpenAIGrokPoolSolCodexReplay(t *testing.T) {
 		{"type":"message","role":"developer","content":[{"type":"input_text","text":"Respond briefly."},{"type":"encrypted_content","encrypted_content":"opaque"}]},
 		{"type":"message","role":"user","content":"Hello"},
 		{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Hi"},{"type":"encrypted_content","encrypted_content":"opaque"}]},
-		{"type":"message","role":"user","content":"Reply only OK."}]}`
+		{"type":"message","role":"user","content":"Reply only OK."},
+		{"type":"configuration_update","reasoning":{"effort":"medium"}}]}`
 	upstream := newAstraProCapturedUpstream(
 		&http.Response{StatusCode: http.StatusUnprocessableEntity, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(
 			`{"error":"Failed to deserialize input[2]: data did not match any variant of untagged enum ModelInput, received private-input"}`))},
@@ -53,6 +54,8 @@ func TestOpenAIGrokPoolSolCodexReplay(t *testing.T) {
 	require.Contains(t, failures[0].Message, "input[2]")
 	require.NotContains(t, failures[0].Message, "private-input")
 	require.Equal(t, "grok-4.7", gjson.GetBytes(bodies[0], "model").String())
+	require.Equal(t, "medium", gjson.GetBytes(bodies[0], "reasoning.effort").String())
+	require.Len(t, gjson.GetBytes(bodies[0], "input").Array(), 4)
 	require.JSONEq(t, `["reasoning.encrypted_content"]`, gjson.GetBytes(bodies[0], "include").Raw)
 	require.NotContains(t, string(bodies[0]), "opaque")
 	require.Equal(t, "Respond briefly.", gjson.GetBytes(bodies[0], "input.0.content.0.text").String())
@@ -181,7 +184,7 @@ func TestOpenAIGrokPoolForward(t *testing.T) {
 func TestOpenAIGrokPoolWebSocket(t *testing.T) {
 	tc := openAIResponsesWSUsageLogCase{
 		firstPayload:  `{"type":"response.create","model":"gpt-6.3-astra","input":"hi"}`,
-		secondPayload: `{"type":"response.create","model":"gpt-6.1-sol","input":"again"}`,
+		secondPayload: `{"type":"response.create","model":"gpt-6.2-sol","input":[{"role":"user","content":"again"},{"type":"configuration_update","reasoning":{"effort":"medium"}}]}`,
 		group: &service.Group{ID: 4201, Platform: service.PlatformOpenAI, Status: service.StatusActive,
 			ModelMapping: map[string]string{"gpt-*-astra": "grok-4.7", "gpt-*-sol": "grok-4.6"}},
 		accountPlatform:     service.PlatformGrok,
@@ -190,10 +193,12 @@ func TestOpenAIGrokPoolWebSocket(t *testing.T) {
 	}
 	got := runOpenAIResponsesWebSocketUsageLogCase(t, tc)
 	require.Len(t, got.upstreamPayloads, 2)
+	require.NotContains(t, string(got.upstreamPayloads[1]), "configuration_update")
+	require.Equal(t, "medium", gjson.GetBytes(got.upstreamPayloads[1], "reasoning.effort").String())
 	for i, target := range []string{"grok-4.7", "grok-4.6"} {
 		require.Equal(t, target, gjson.GetBytes(got.upstreamPayloads[i], "model").String())
 		require.Equal(t, target, *got.logs[i].UpstreamModel)
-		require.Equal(t, []string{"gpt-6.3-astra", "gpt-6.1-sol"}[i], got.logs[i].RequestedModel)
+		require.Equal(t, []string{"gpt-6.3-astra", "gpt-6.2-sol"}[i], got.logs[i].RequestedModel)
 	}
 	tc.secondTurnCloseExpected = true
 	tc.closeReason = "model switch requires reconnect"
