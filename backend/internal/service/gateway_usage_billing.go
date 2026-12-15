@@ -128,7 +128,7 @@ func QuotaPlatform(ctx context.Context, apiKey *APIKey) string {
 		return platform
 	}
 	platform := PlatformFromAPIKey(apiKey)
-	if platform == PlatformComposite {
+	if platform == PlatformComposite || IsOpenAIGrokPool(ctx) {
 		return ""
 	}
 	return platform

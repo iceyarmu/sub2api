@@ -44,6 +44,10 @@ func (s *OpenAIGatewayService) DiagnoseModelAvailabilityForPlatform(
 			return ModelAvailabilityDiagnosis{HasAccountsInPool: true, HasModelSupport: true}
 		}
 		cachePlatform = "pool:" + strings.Join(platforms, ",")
+		if pool := grokPoolFromContext(ctx); pool.target != "" && groupID != nil {
+			cachePlatform += ":grok=" + pool.target
+			requestedModel = s.ResolveChannelMapping(ctx, *groupID, pool.requested).MappedModel
+		}
 	} else {
 		platforms = []string{cachePlatform}
 	}

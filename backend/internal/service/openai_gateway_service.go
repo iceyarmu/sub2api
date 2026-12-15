@@ -678,6 +678,9 @@ func (s *OpenAIGatewayService) isUpstreamModelRestrictedByChannel(ctx context.Co
 	}
 	if poolActive && account.Platform != "" {
 		ctx = WithResolvedTargetPlatform(ctx, account.Platform)
+		if pool := grokPoolFromContext(ctx); pool.target != "" {
+			requestedModel = pool.requested
+		}
 		if mapping := s.channelService.ResolveChannelMapping(ctx, groupID, requestedModel); mapping.Mapped {
 			requestedModel = mapping.MappedModel
 		}

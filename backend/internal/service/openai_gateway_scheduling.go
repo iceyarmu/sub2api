@@ -371,6 +371,14 @@ func openAISchedulingModelSupported(ctx context.Context, account *Account, reque
 	if account == nil || requestedModel == "" {
 		return true
 	}
+	// A group rule explicitly authorizes the two buckets. Check each
+	// account against its own effective model, not composite ownership.
+	if IsOpenAIGrokPool(ctx) {
+		if target := grokSchedulingTarget(ctx, account); target != "" {
+			requestedModel = target
+		}
+		return supportsOpenAIRequestModel(account, requestedModel, requireCompact)
+	}
 	claimModel := requestedModel
 	if openAICompositePoolActive(ctx) {
 		if publicModel, ok := RequestedPublicModelFromContext(ctx); ok && publicModel != "" {
@@ -488,7 +496,7 @@ func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Con
 	if !account.IsOpenAICompatible() || !openAISchedulingPlatformMatchesAccount(ctx, account, platform) {
 		return "platform_mismatch"
 	}
-	if !account.IsSchedulableForModelWithContext(ctx, requestedModel) {
+	if account.IsGrokGroupTargetRateLimited(account.grokGroupTarget) || !account.IsSchedulableForModelWithContext(ctx, requestedModel) {
 		if account.IsSchedulable() {
 			return "model_rate_limited"
 		}

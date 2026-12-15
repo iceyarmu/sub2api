@@ -532,7 +532,7 @@ func (s *OpenAIGatewayService) ResolveAccountIDByPreviousResponseIDForScheduler(
 // ctx、单平台无池，范围天然受限。required capability 等门在后续原位校验。
 func openAICompositePoolHTTPResponsesOwner(ctx context.Context, account *Account) bool {
 	return openAICompositePoolActive(ctx) && account != nil &&
-		account.Type == AccountTypeAPIKey && account.IsOpenAICompatible()
+		(account.Type == AccountTypeAPIKey || (IsOpenAIGrokPool(ctx) && account.IsGrokOAuth())) && account.IsOpenAICompatible()
 }
 
 func (s *OpenAIGatewayService) resolveAccountByPreviousResponseIDForCapability(

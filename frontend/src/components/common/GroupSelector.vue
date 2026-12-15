@@ -101,8 +101,9 @@ const filteredGroups = computed(() => {
         (g) => g.platform === 'antigravity' || g.platform === 'anthropic' || g.platform === 'gemini' || g.platform === 'composite'
       )
     } else {
-      // 默认：只能选择同 platform 的分组；composite 分组可接收任意具体平台账号
-      result = result.filter((g) => g.platform === props.platform || g.platform === 'composite')
+      // Grok 账号可参与 OpenAI 分组的系列映射调度。
+      result = result.filter((g) => g.platform === props.platform || g.platform === 'composite' ||
+        (props.platform === 'grok' && g.platform === 'openai'))
     }
   }
   if (isSearchable.value && searchText.value) {

@@ -1999,6 +1999,7 @@ type openAIResponsesWSUsageLogCase struct {
 	userAgent                 *string
 	ingressMode               string
 	channelMapping            map[string]string
+	channelPricing            []service.ChannelModelPricing
 	billingModelSource        string
 	accountModelMapping       map[string]any
 	afterFirstUpstreamRequest func(channelSvc *service.ChannelService) error
@@ -3136,7 +3137,7 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	accountRepo := &openAIWSUsageHandlerAccountRepoStub{account: account}
 	usageRepo := &openAIWSUsageHandlerUsageLogRepoStub{created: make(chan *service.UsageLog, turnCount)}
 
-	if len(tc.channelMapping) > 0 {
+	if len(tc.channelMapping) > 0 || len(tc.channelPricing) > 0 {
 		channelSvc = service.NewChannelService(&openAIWSUsageHandlerChannelRepoStub{
 			channels: []service.Channel{{
 				ID:                 7701,
@@ -3144,6 +3145,8 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 				Status:             service.StatusActive,
 				GroupIDs:           []int64{groupID},
 				ModelMapping:       map[string]map[string]string{service.PlatformOpenAI: tc.channelMapping},
+				RestrictModels:     len(tc.channelPricing) > 0,
+				ModelPricing:       tc.channelPricing,
 				BillingModelSource: tc.billingModelSource,
 			}},
 			groupPlatforms: map[int64]string{groupID: service.PlatformOpenAI},

@@ -1816,6 +1816,9 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 			return false, "account_model_not_owned"
 		}
 	}
+	if account.IsGrokGroupTargetRateLimited(account.grokGroupTarget) {
+		return false, "model_rate_limited"
+	}
 	if req.RequirePrivacySet && !account.IsPrivacySet() {
 		return false, "privacy_not_set"
 	}

@@ -19,7 +19,11 @@ func normalizeGroupModelMapping(platform string, raw map[string]string) (map[str
 	mapping := make(map[string]string, len(raw))
 	for source, target := range raw {
 		source, target = strings.TrimSpace(source), strings.TrimSpace(target)
-		if source == "" || target == "" || strings.Contains(strings.TrimSuffix(source, "*"), "*") || strings.Contains(target, "*") {
+		grokRule := platform == PlatformOpenAI && grokGroupMappingKey(source)
+		if grokRule && target == "" {
+			continue
+		}
+		if source == "" || target == "" || (!grokRule && strings.Contains(strings.TrimSuffix(source, "*"), "*")) || strings.Contains(target, "*") {
 			return nil, infraerrors.BadRequest("INVALID_GROUP_MODEL_MAPPING", "model mapping requires non-empty models; only a trailing * in the source is supported")
 		}
 		if _, exists := mapping[source]; exists {
@@ -38,7 +42,7 @@ func applyGroupModelMapping(ctx context.Context, groupID int64, model string, ma
 	if group == nil || group.ID != groupID || !supportsGroupModelMapping(group.Platform) {
 		return mapping
 	}
-	if target, matched := resolveRequestedModelInMapping(group.ModelMapping, strings.TrimSpace(model)); matched && target != "" {
+	if target, matched := resolveGroupModel(ctx, group, model); matched && target != "" {
 		mapping.MappedModel = target
 		mapping.Mapped = true
 		mapping.GroupMapped = true
@@ -55,7 +59,10 @@ func groupModelMappingRequestedModel(ctx context.Context, groupID int64, model s
 	if group == nil || group.ID != groupID || !supportsGroupModelMapping(group.Platform) || requestedModel == "" {
 		return model
 	}
-	if target, matched := resolveRequestedModelInMapping(group.ModelMapping, requestedModel); matched && target == model {
+	if IsOpenAIGrokPool(ctx) {
+		return requestedModel
+	}
+	if target, matched := resolveGroupModel(ctx, group, requestedModel); matched && target == model {
 		return requestedModel
 	}
 	return model
@@ -69,7 +76,7 @@ func groupModelMappingMatched(ctx context.Context, requestedModel string) bool {
 	if group == nil || !supportsGroupModelMapping(group.Platform) {
 		return false
 	}
-	target, matched := resolveRequestedModelInMapping(group.ModelMapping, strings.TrimSpace(requestedModel))
+	target, matched := resolveGroupModel(ctx, group, requestedModel)
 	return matched && target != ""
 }
 
@@ -109,11 +116,13 @@ func AccountForGroupRequestedModel(ctx context.Context, account *Account, reques
 		return nil
 	}
 	final := groupModelMappingMatched(ctx, requestedModel)
-	if account.groupModelMappingFinal == final {
+	target := grokSchedulingTarget(ctx, account)
+	if account.groupModelMappingFinal == final && account.grokGroupTarget == target {
 		return account
 	}
 	view := *account
 	view.groupModelMappingFinal = final
+	view.grokGroupTarget = target
 	return &view
 }
 
@@ -127,12 +136,14 @@ func accountForGroupModelMapping(ctx context.Context, account *Account) *Account
 
 func accountsForGroupModelMapping(ctx context.Context, accounts []Account) []Account {
 	requestedModel, _ := ctx.Value(ctxkey.Model).(string)
-	if !groupModelMappingMatched(ctx, requestedModel) {
+	final := groupModelMappingMatched(ctx, requestedModel)
+	if !final && !IsOpenAIGrokPool(ctx) {
 		return accounts
 	}
 	views := append([]Account(nil), accounts...)
 	for i := range views {
-		views[i].groupModelMappingFinal = true
+		views[i].groupModelMappingFinal = final
+		views[i].grokGroupTarget = grokSchedulingTarget(ctx, &views[i])
 	}
 	return views
 }

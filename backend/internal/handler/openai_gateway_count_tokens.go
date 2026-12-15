@@ -59,7 +59,7 @@ func (h *OpenAIGatewayHandler) ResponsesInputTokens(c *gin.Context) {
 		return
 	}
 	reqModel := strings.TrimSpace(modelResult.String())
-	ensureCompositeTargetPlatform(c, apiKey, reqModel)
+	prepareOpenAITextPool(c, apiKey, reqModel)
 	if !openAICompatibleTextTargetAllowed(c, apiKey, reqModel) {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Model is not supported by this OpenAI-compatible endpoint for composite groups")
 		return
@@ -99,14 +99,10 @@ func (h *OpenAIGatewayHandler) ResponsesInputTokens(c *gin.Context) {
 	requestPlatform := openAICompatibleRequestPlatform(c.Request.Context(), apiKey)
 	sessionHash := h.gatewayService.GenerateSessionHash(c, body)
 	requestStart := time.Now()
-	account, err := h.gatewayService.SelectAccountForTokenCount(
-		c.Request.Context(),
-		apiKey.GroupID,
-		sessionHash,
-		routingModel,
-		service.OpenAIEndpointCapabilityChatCompletions,
-		requestPlatform,
-	)
+	account, err := h.selectTokenCountAccount(c, apiKey, subscription, sessionHash, reqModel, routingModel, h.errorResponse)
+	if c.IsAborted() {
+		return
+	}
 	service.SetOpsLatencyMs(c, service.OpsAuthLatencyMsKey, time.Since(requestStart).Milliseconds())
 	if err != nil {
 		reqLog.Warn("openai_input_tokens.account_select_failed", zap.Error(openAICompatibleSelectionErrorForLog(err, requestPlatform)))
@@ -130,7 +126,7 @@ func (h *OpenAIGatewayHandler) ResponsesInputTokens(c *gin.Context) {
 		return
 	}
 	setOpsSelectedAccount(c, account.ID, account.Platform)
-	if compositePoolAttemptPolicyApplies(c, apiKey) {
+	if openAIAccountPoolAttemptApplies(c, apiKey) {
 		attemptMapping := h.gatewayService.CompositePoolAttemptChannelMapping(
 			compositePoolAttemptContext(c.Request.Context(), account), apiKey.GroupID, reqModel)
 		if attemptMapping.Mapped {
@@ -250,7 +246,7 @@ func (h *OpenAIGatewayHandler) CountTokens(c *gin.Context) {
 	}
 
 	reqModel := parsedReq.Model
-	ensureCompositeTargetPlatform(c, apiKey, reqModel)
+	prepareOpenAITextPool(c, apiKey, reqModel)
 	// 单目标 composite+grok 在路由层已分流到 GrokCountTokens；兼容族账号池仍可能
 	// 选中 grok 账号，与 CN 账号一样由 ForwardCountTokensAsAnthropic 本地估算。
 	if !openAICompatibleTextTargetAllowed(c, apiKey, reqModel) {
@@ -287,17 +283,16 @@ func (h *OpenAIGatewayHandler) CountTokens(c *gin.Context) {
 	c.Request = c.Request.WithContext(service.WithOpenAIProfitControlSuppressed(c.Request.Context()))
 	sessionHash := h.gatewayService.GenerateSessionHash(c, body)
 	currentRoutingModel := routingModel
+	if service.IsOpenAIGrokPool(c.Request.Context()) && channelMapping.Mapped {
+		currentRoutingModel = channelMapping.MappedModel
+	}
 	if preferredMappedModel != "" {
 		currentRoutingModel = preferredMappedModel
 	}
-	account, err := h.gatewayService.SelectAccountForTokenCount(
-		c.Request.Context(),
-		apiKey.GroupID,
-		sessionHash,
-		currentRoutingModel,
-		service.OpenAIEndpointCapabilityChatCompletions,
-		openAICompatibleRequestPlatform(c.Request.Context(), apiKey),
-	)
+	account, err := h.selectTokenCountAccount(c, apiKey, subscription, sessionHash, reqModel, currentRoutingModel, h.anthropicErrorResponse)
+	if c.IsAborted() {
+		return
+	}
 	service.SetOpsLatencyMs(c, service.OpsAuthLatencyMsKey, time.Since(requestStart).Milliseconds())
 	if err != nil {
 		requestPlatform := openAICompatibleRequestPlatform(c.Request.Context(), apiKey)
@@ -323,12 +318,15 @@ func (h *OpenAIGatewayHandler) CountTokens(c *gin.Context) {
 	}
 	setOpsSelectedAccount(c, account.ID, account.Platform)
 	attemptMapping := channelMapping
-	if compositePoolAttemptPolicyApplies(c, apiKey) {
+	if openAIAccountPoolAttemptApplies(c, apiKey) {
 		attemptMapping = h.gatewayService.CompositePoolAttemptChannelMapping(
 			compositePoolAttemptContext(c.Request.Context(), account), apiKey.GroupID, reqModel)
 	}
 	forwardBody := mappedBodyForMessages(attemptMapping.Mapped, attemptMapping.MappedModel)
 	defaultMappedModel := preferredMappedModel
+	if service.IsOpenAIGrokPool(c.Request.Context()) && account.IsGrok() {
+		defaultMappedModel = ""
+	}
 
 	if err := h.gatewayService.ForwardCountTokensAsAnthropic(c.Request.Context(), c, account, forwardBody, defaultMappedModel); err != nil {
 		reqLog.Error("openai_count_tokens.forward_failed", zap.Int64("account_id", account.ID), zap.Error(err))

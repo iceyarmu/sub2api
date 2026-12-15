@@ -522,7 +522,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		return
 	}
 	reqModel := ingressFields.Model
-	ensureCompositeTargetPlatform(c, apiKey, reqModel)
+	prepareOpenAITextPool(c, apiKey, reqModel)
 	if !openAICompatibleTextTargetAllowed(c, apiKey, reqModel) {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Model is not supported by this OpenAI-compatible endpoint for composite groups")
 		return
@@ -935,7 +935,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		//     候选全部被业务限制时按原语义终止，不误报 model unsupported。
 		attemptPolicy := compositePoolAttemptPolicy{AttemptCtx: c.Request.Context(), Mapping: channelMapping}
 		isPoolAttempt := false
-		if compositePoolAttemptPolicyApplies(c, apiKey) {
+		if openAIAccountPoolAttemptApplies(c, apiKey) {
 			attemptPolicy = evaluateCompositePoolAttemptPolicy(
 				c.Request.Context(), h.billingCacheService, h.gatewayService, apiKey, subscription, account, reqModel, requireCompact)
 			isPoolAttempt = true
@@ -1436,7 +1436,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		return
 	}
 	reqModel := modelResult.String()
-	ensureCompositeTargetPlatform(c, apiKey, reqModel)
+	prepareOpenAITextPool(c, apiKey, reqModel)
 	if !openAICompatibleTextTargetAllowed(c, apiKey, reqModel) {
 		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Model is not supported by this OpenAI-compatible endpoint for composite groups")
 		return
@@ -1607,7 +1607,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		// （messages 循环无 previous_response_id，无 pinned 分支。）
 		attemptPolicyMsg := compositePoolAttemptPolicy{AttemptCtx: c.Request.Context(), Mapping: channelMappingMsg}
 		isPoolAttemptMsg := false
-		if compositePoolAttemptPolicyApplies(c, apiKey) {
+		if openAIAccountPoolAttemptApplies(c, apiKey) {
 			attemptPolicyMsg = evaluateCompositePoolAttemptPolicy(
 				c.Request.Context(), h.billingCacheService, h.gatewayService, apiKey, subscription, account, reqModel, false)
 			isPoolAttemptMsg = true
@@ -1650,6 +1650,9 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		forwardStart := time.Now()
 
 		_, forwardModel, defaultMappedModel := openAIMessagesRoute(c, apiKey, reqModel, attemptPolicyMsg.Mapping)
+		if account.IsGrok() && service.IsOpenAIGrokPool(attemptPolicyMsg.AttemptCtx) {
+			defaultMappedModel = ""
+		}
 		forwardBody := mappedBodyForMessages(forwardModel != reqModel, forwardModel)
 		writerSizeBeforeForward := service.OpenAICompactKeepaliveAdjustedWrittenSize(c)
 		result, err := func() (*service.OpenAIForwardResult, error) {
@@ -3060,6 +3063,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	}
 	// Keep the client model in the frame for admission, response identity and usage.
 	// Apply the resolved upstream model through MapRequestModel on every turn.
+	bindOpenAIGrokPool(c, apiKey, reqModel)
 	wsRouteModel := reqModel
 	if apiKey.Group != nil && apiKey.Group.Platform == service.PlatformComposite {
 		decision, resolveErr := h.compositeResolver.Resolve(c.Request.Context(), apiKey.Group.ID, reqModel, service.CompositeRouteEndpointResponses)
@@ -3394,7 +3398,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 
 		account := selection.Account
 		wsAttemptCtx := ctx
-		if compositePoolAttemptPolicyApplies(c, apiKey) {
+		if openAIAccountPoolAttemptApplies(c, apiKey) {
 			attemptPolicyWS := evaluateCompositePoolAttemptPolicy(
 				ctx, h.billingCacheService, h.gatewayService, apiKey, subscription, account, wsRouteModel, false)
 			wsAttemptCtx = attemptPolicyWS.AttemptCtx
@@ -3640,13 +3644,18 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					}
 					routeModel = wsRouteModel
 				}
+				turnAccount := service.AccountForGroupRequestedModel(wsAttemptCtx, account, model)
+				if service.IsOpenAIGrokPool(wsAttemptCtx) && (turn > 1 || model != reqModel) {
+					if err := h.checkOpenAIGrokPoolTurn(wsAttemptCtx, apiKey, subscription, turnAccount, model); err != nil {
+						return "", err
+					}
+				}
 				mapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(wsAttemptCtx, apiKey.GroupID, routeModel)
 				mappedModelUnchanged := false
 				if previous := turnChannelMapping.Load(); previous != nil && previous.turn < turn {
 					mappedModelUnchanged = previous.mapping.GroupMapped == mapping.GroupMapped &&
 						strings.TrimSpace(previous.mapping.MappedModel) == strings.TrimSpace(mapping.MappedModel)
 				}
-				turnAccount := service.AccountForGroupRequestedModel(ctx, account, model)
 				if turn > 1 && !mappedModelUnchanged && !turnAccount.IsModelSupported(model) && !turnAccount.IsModelSupported(mapping.MappedModel) {
 					return "", newOpenAIWSUnsupportedModelSwitchError(mapping.MappedModel)
 				}

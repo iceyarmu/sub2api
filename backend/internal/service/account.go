@@ -70,6 +70,7 @@ type Account struct {
 
 	// Request-local only: a matched group mapping is final for this request.
 	groupModelMappingFinal bool
+	grokGroupTarget        string // Request-local Grok model during mixed OpenAI scheduling.
 
 	// model_mapping 热路径缓存（非持久化字段）
 	modelMappingCache               map[string]string
@@ -1130,6 +1131,9 @@ func (a *Account) GetMappedModel(requestedModel string) string {
 // ResolveMappedModel 获取映射后的模型名，并返回是否命中了账号级映射。
 // matched=true 表示命中了精确映射或通配符映射，即使映射结果与原模型名相同。
 func (a *Account) ResolveMappedModel(requestedModel string) (mappedModel string, matched bool) {
+	if a.grokGroupTarget != "" {
+		return a.grokGroupTarget, true
+	}
 	if a.groupModelMappingFinal {
 		return requestedModel, true
 	}
@@ -2113,6 +2117,10 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 		switch capability {
 		case OpenAIEndpointCapabilityChatCompletions:
 			return true
+		case OpenAIEndpointCapabilityResponses:
+			// Mixed OpenAI scheduling requires this capability for compact.
+			// Grok has its own Responses adapter, including compaction.
+			return a.grokGroupTarget != ""
 		case OpenAIEndpointCapabilityGrokMediaGeneration:
 			eligible, reason := a.GrokMediaGenerationEligibility()
 			// Unobserved OAuth accounts remain scheduler candidates only so the

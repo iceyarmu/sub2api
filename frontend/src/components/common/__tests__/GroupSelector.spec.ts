@@ -41,3 +41,19 @@ describe('GroupSelector simple-mode binding policy', () => {
     expect(wrapper.emitted('update:modelValue')).toEqual([[[1]]])
   })
 })
+
+it('allows Grok accounts to select OpenAI groups without allowing the reverse', async () => {
+  authState.isSimpleMode = false
+  const wrapper = mountSelector()
+  await wrapper.setProps({ platform: 'grok', groups: [...groups,
+    { id: 3, name: 'OpenAI group', platform: 'openai' },
+    { id: 4, name: 'Grok group', platform: 'grok' },
+  ] })
+  expect(wrapper.text()).toContain('OpenAI group')
+  expect(wrapper.text()).toContain('Grok group')
+  expect(wrapper.text()).toContain('Composite')
+  expect(wrapper.text()).not.toContain('Basic')
+  await wrapper.setProps({ platform: 'openai' })
+  expect(wrapper.text()).not.toContain('Grok group')
+  wrapper.unmount()
+})

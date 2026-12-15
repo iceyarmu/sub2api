@@ -1590,6 +1590,7 @@
         <GroupModelMappingFields
           v-if="createForm.platform === 'openai' || createForm.platform === 'anthropic'"
           v-model="createForm.model_mapping"
+          :platform="createForm.platform"
         />
 
         <!-- OpenAI Messages 调度配置（OpenAI 与 Composite 平台） -->
@@ -3215,6 +3216,7 @@
         <GroupModelMappingFields
           v-if="editForm.platform === 'openai' || editForm.platform === 'anthropic'"
           v-model="editForm.model_mapping"
+          :platform="editForm.platform"
         />
 
         <!-- OpenAI Messages 调度配置（OpenAI 与 Composite 平台） -->
@@ -5954,7 +5956,7 @@ const handleCreateGroup = async () => {
         createForm.platform,
         createForm.supported_model_scopes,
       ),
-      model_mapping: ["openai", "anthropic"].includes(createForm.platform) ? groupModelMappingToAPI(createForm.model_mapping) : undefined,
+      model_mapping: ["openai", "anthropic"].includes(createForm.platform) ? groupModelMappingToAPI(createForm.model_mapping, createForm.platform) : undefined,
       reasoning_effort_mappings: reasoningEffortMappingsToAPI(
         createForm.reasoning_effort_mappings,
       ),
@@ -6321,7 +6323,7 @@ const handleUpdateGroup = async () => {
         editForm.platform,
         editForm.supported_model_scopes,
       ),
-      model_mapping: ["openai", "anthropic"].includes(editForm.platform) ? groupModelMappingToAPI(editForm.model_mapping) : undefined,
+      model_mapping: ["openai", "anthropic"].includes(editForm.platform) ? groupModelMappingToAPI(editForm.model_mapping, editForm.platform) : undefined,
       reasoning_effort_mappings: reasoningEffortMappingsToAPI(
         editForm.reasoning_effort_mappings,
       ),

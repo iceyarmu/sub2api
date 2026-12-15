@@ -7,21 +7,26 @@
       </button>
     </div>
     <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.groups.modelMapping.hint') }}</p>
-    <div v-for="row in rows" :key="rowKey(row)" class="mt-3 flex items-center gap-2">
+    <div v-for="row in ordinaryRows" :key="rowKey(row)" class="mt-3 flex items-center gap-2">
       <input v-model="row.source" class="input min-w-0 flex-1" required :aria-label="t('admin.channels.form.mappingSource')" :placeholder="t('admin.channels.form.mappingSource')" data-testid="mapping-source" />
       <span class="text-gray-400">→</span>
       <input v-model="row.target" class="input min-w-0 flex-1" required :aria-label="t('admin.channels.form.mappingTarget')" :placeholder="t('admin.channels.form.mappingTarget')" data-testid="mapping-target" />
       <button type="button" class="text-sm text-red-500" data-testid="remove-model-mapping" @click="rows.splice(rows.indexOf(row), 1)">{{ t('common.delete') }}</button>
     </div>
   </div>
+  <GroupGrokMappingFields v-if="platform === 'openai'" v-model="rows" />
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
+import GroupGrokMappingFields from './GroupGrokMappingFields.vue'
 import { useI18n } from 'vue-i18n'
 import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
 import type { GroupModelMappingRow } from '@/views/admin/groupsModelMapping'
 
+defineProps<{ platform: string }>()
 const rows = defineModel<GroupModelMappingRow[]>({ required: true })
+const ordinaryRows = computed(() => rows.value.filter(row => !row.grok))
 const { t } = useI18n()
 const rowKey = createStableObjectKeyResolver<GroupModelMappingRow>('group-model-mapping')
 </script>

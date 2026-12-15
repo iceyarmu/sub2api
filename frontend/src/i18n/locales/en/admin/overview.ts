@@ -1246,6 +1246,8 @@ export default {
         noFallback: 'No Fallback (Reject)'
       },
       modelMapping: {
+        grokTitle: 'Grok mapping',
+        grokHint: 'Enter a target model to let OpenAI and Grok accounts serve that family. This mapping takes priority only when a Grok account is selected. Leave a field blank to disable it.',
         title: 'Group Model Mapping',
         hint: 'Applies to Messages, Responses, Chat Completions and other requests using this group’s API keys. Sources support a trailing *; exact matches win, then the longest prefix. Matching group rules use the group target, skipping channel and account model name mappings; reasoning effort policies still apply. Unmatched requests keep the existing mapping behavior. Remove all rules to clear.',
       },

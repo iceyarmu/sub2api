@@ -268,6 +268,9 @@ func bindOpenAIReasoningEffortPolicyForMessagesRequest(c *gin.Context, apiKey *s
 // 请求（无单一目标 pin）。previous_response_id 状态归属守卫仅适用池请求；
 // 单目标请求保留既有转发语义。
 func compositePoolResponseStateGuardApplies(c *gin.Context, apiKey *service.APIKey) bool {
+	if c != nil && c.Request != nil && service.IsOpenAIGrokPool(c.Request.Context()) {
+		return true
+	}
 	if c == nil || c.Request == nil || apiKey == nil || apiKey.Group == nil || apiKey.Group.Platform != service.PlatformComposite {
 		return false
 	}
