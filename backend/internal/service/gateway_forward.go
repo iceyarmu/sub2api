@@ -1049,6 +1049,9 @@ func (s *GatewayService) isUpstreamModelRestrictedByChannel(ctx context.Context,
 		return false
 	}
 	if GenericCompositePoolActive(ctx) && account.Platform != "" {
+		if pool := grokPoolFromContext(ctx); pool.target != "" {
+			requestedModel = pool.requested
+		}
 		ctx = WithResolvedTargetPlatform(ctx, account.Platform)
 		if mapping := s.channelService.ResolveChannelMapping(ctx, groupID, requestedModel); mapping.Mapped {
 			requestedModel = mapping.MappedModel

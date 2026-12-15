@@ -94,11 +94,11 @@ describe.each(['openai', 'anthropic'])('GroupsView %s group model mapping in sim
     await flushPromises()
     const form = wrapper.get('#create-group-form')
     const grokFields = form.findAll('[data-testid="group-grok-mapping"] input')
-    expect(grokFields).toHaveLength(platform === 'openai' ? 4 : 0)
-    if (platform === 'openai') {
-      await grokFields[0]!.setValue(' grok-4.7 ')
-      await grokFields[2]!.setValue('grok-4.6')
-    }
+    expect(grokFields.map(field => field.attributes('aria-label'))).toEqual(platform === 'openai'
+      ? ['gpt-*-astra', 'gpt-*-sol', 'gpt-*-terra', 'gpt-*-luna']
+      : ['claude-fable-*', 'claude-opus-*', 'claude-sonnet-*', 'claude-haiku-*'])
+    await grokFields[0]!.setValue(' grok-4.7 ')
+    await grokFields[2]!.setValue('grok-4.6')
     await form.get('[data-testid="add-model-mapping"]').trigger('click')
     await form.get('[data-testid="mapping-source"]').setValue(' alias-* ')
     await form.get('[data-testid="mapping-target"]').setValue(' gpt-5.4 ')
@@ -107,7 +107,7 @@ describe.each(['openai', 'anthropic'])('GroupsView %s group model mapping in sim
     expect(showError).not.toHaveBeenCalled()
     expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({
       platform, model_mapping: { 'alias-*': 'gpt-5.4',
-        ...(platform === 'openai' ? { 'gpt-*-astra': 'grok-4.7', 'gpt-*-terra': 'grok-4.6' } : {}),
+        ...(platform === 'openai' ? { 'gpt-*-astra': 'grok-4.7', 'gpt-*-terra': 'grok-4.6' } : { 'claude-fable-*@grok': 'grok-4.7', 'claude-sonnet-*@grok': 'grok-4.6' }),
       },
       ...(platform === 'openai' ? { allow_messages_dispatch: false } : {}),
     }))
@@ -125,11 +125,12 @@ describe.each(['openai', 'anthropic'])('GroupsView %s group model mapping in sim
       await flushPromises()
       return wrapper.get('#edit-group-form')
     }
-    if (platform === 'openai') {
-      savedGroup.model_mapping['gpt-*-sol'] = 'grok-4.7'
+    {
+      const source = platform === 'openai' ? 'gpt-*-sol' : 'claude-opus-*'
+      savedGroup.model_mapping[platform === 'openai' ? source : source + '@grok'] = 'grok-4.7'
       const edit = await openEdit()
       expect(edit.findAll('[data-testid="mapping-source"]')).toHaveLength(1)
-      const field = edit.get<HTMLInputElement>('[aria-label="gpt-*-sol"]')
+      const field = edit.get<HTMLInputElement>(`[aria-label="${source}"]`)
       expect(field.element.value).toBe('grok-4.7')
       await field.setValue(' ')
       await edit.trigger('submit')

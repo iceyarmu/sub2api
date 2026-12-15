@@ -48,7 +48,7 @@ func (s *GatewayService) SelectAccountForModelWithExclusions(ctx context.Context
 			return nil, ErrGroupNotFound
 		}
 		if derefGroupID(resolvedGroupID) != origGroupID {
-			ctx = WithoutCompositeRouteContext(ctx)
+			ctx = routeContextForFallbackGroup(ctx, group)
 		}
 		groupID = resolvedGroupID
 		ctx = s.withGroupContext(ctx, group)
@@ -93,7 +93,7 @@ func (s *GatewayService) SelectAccountForModelWithExclusions(ctx context.Context
 
 	// anthropic/gemini 分组支持混合调度（包含启用了 mixed_scheduling 的 antigravity 账户）
 	// 注意：强制平台模式不走混合调度
-	if (platform == PlatformAnthropic || platform == PlatformGemini) && !hasForcePlatform {
+	if (platform == PlatformAnthropic || platform == PlatformGemini) && !hasForcePlatform && !GenericCompositePoolActive(ctx) {
 		account, err := s.selectAccountWithMixedScheduling(ctx, groupID, sessionHash, requestedModel, excludedIDs, platform)
 		if err != nil {
 			return nil, err
@@ -134,7 +134,7 @@ func (s *GatewayService) SelectAccountWithLoadAwareness(ctx context.Context, gro
 		return nil, err
 	}
 	if derefGroupID(groupID) != origGroupID {
-		ctx = WithoutCompositeRouteContext(ctx)
+		ctx = routeContextForFallbackGroup(ctx, group)
 	}
 	ctx = s.withGroupContext(ctx, group)
 	ctx = s.withGatewayProfitControlGate(ctx, groupID)
@@ -1306,7 +1306,7 @@ func (s *GatewayService) gatewaySchedulingModelSupported(ctx context.Context, ac
 	if account == nil || requestedModel == "" {
 		return true
 	}
-	if GenericCompositePoolActive(ctx) {
+	if GenericCompositePoolActive(ctx) && !IsClaudeGrokPool(ctx) {
 		claimModel := requestedModel
 		if publicModel, ok := RequestedPublicModelFromContext(ctx); ok && publicModel != "" {
 			claimModel = publicModel
@@ -2852,6 +2852,9 @@ func compositeMixedSchedulingExpandedAccount(ctx context.Context, account *Accou
 // 对于 Antigravity 平台，会先获取映射后的最终模型名（包括 thinking 后缀）再检查支持
 func (s *GatewayService) isModelSupportedByAccountWithContext(ctx context.Context, account *Account, requestedModel string) bool {
 	account = accountForGroupModelMapping(ctx, account)
+	if target := grokSchedulingTarget(ctx, account); target != "" {
+		requestedModel = target
+	}
 	if source, ok := CompositeRouteSourceFromContext(ctx); ok && source == CompositeRouteSourceAccount && !compositeMixedSchedulingExpandedAccount(ctx, account) {
 		if publicModel, modelOK := RequestedPublicModelFromContext(ctx); modelOK && !CompositeAccountMeetsClaimTier(ctx, account, publicModel) {
 			return false

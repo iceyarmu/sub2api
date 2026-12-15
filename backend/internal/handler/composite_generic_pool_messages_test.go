@@ -130,6 +130,7 @@ func (r *compositePoolUsageLogRepo) snapshot() []*service.UsageLog {
 
 // compositePoolMessagesHarness 组装 generic Messages/CountTokens 池化测试的 handler。
 type compositePoolMessagesHarness struct {
+	groups         map[int64]*service.Group
 	handler        *GatewayHandler
 	group          *service.Group
 	openAIUpstream *compositePoolFakeUpstream
@@ -171,9 +172,10 @@ func newCompositePoolMessagesHarness(t *testing.T, accounts []*service.Account) 
 	schedulerSnapshot := service.NewSchedulerSnapshotService(schedulerCache, nil, nil, nil, nil)
 	billingService := service.NewBillingService(cfg, nil)
 
+	groups := map[int64]*service.Group{group.ID: group}
 	gatewayService := service.NewGatewayService(
 		nil, // accountRepo：调度走 scheduler snapshot
-		&fakeGroupRepo{group: group},
+		&groupMapRepo{fakeGroupRepo: &fakeGroupRepo{group: group}, groups: groups},
 		usageRepo,          // usageLogRepo：捕获 usage 行
 		nil, nil, nil, nil, // usageBillingRepo / userRepo / userSubRepo / userGroupRateRepo
 		nil, // cache：禁用 sticky
@@ -212,6 +214,7 @@ func newCompositePoolMessagesHarness(t *testing.T, accounts []*service.Account) 
 		openAIHandler:        &OpenAIGatewayHandler{gatewayService: openAIGatewayService},
 	}
 	return &compositePoolMessagesHarness{
+		groups:         groups,
 		handler:        handler,
 		group:          group,
 		openAIUpstream: openAIUpstream,

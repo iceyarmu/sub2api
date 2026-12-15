@@ -97,6 +97,10 @@ func (s *OpenAIGatewayService) CompositePoolAttemptChannelRestriction(ctx contex
 		if s.channelService != nil {
 			if mapping := s.channelService.ResolveChannelMapping(ctx, *groupID, requestedModel); mapping.Mapped {
 				effectiveModel = mapping.MappedModel
+				if mapping.GroupMapped {
+					// Forwarding treats a group target as final, even if the account has an alias for it.
+					account = AccountForGroupRequestedModel(ctx, account, requestedModel)
+				}
 			}
 		}
 		var upstreamModel string

@@ -40,6 +40,14 @@ func genericCompositePoolAllowsAccount(ctx context.Context, account *Account) bo
 	if compositePoolPlatformDenied(ctx, account.Platform) {
 		return false
 	}
+	if IsClaudeGrokPool(ctx) {
+		if account.Platform == PlatformAntigravity && !account.IsMixedSchedulingEnabled() {
+			return false
+		}
+		if account.IsGrokGroupTargetRateLimited(grokSchedulingTarget(ctx, account)) {
+			return false
+		}
+	}
 	// 委派 OpenAI 网关链的 openai / grok 账号不经 OpenAI 调度资格门，沿用其配额自动暂停。
 	if paused, _ := shouldAutoPauseOpenAIAccountByQuota(ctx, account); paused {
 		return false

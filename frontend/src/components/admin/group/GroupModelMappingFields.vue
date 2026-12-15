@@ -14,7 +14,7 @@
       <button type="button" class="text-sm text-red-500" data-testid="remove-model-mapping" @click="rows.splice(rows.indexOf(row), 1)">{{ t('common.delete') }}</button>
     </div>
   </div>
-  <GroupGrokMappingFields v-if="platform === 'openai'" v-model="rows" />
+  <GroupGrokMappingFields :platform="platform" v-model="rows" />
 </template>
 
 <script setup lang="ts">

@@ -1,4 +1,11 @@
-export const grokMappingSources = ['gpt-*-astra', 'gpt-*-sol', 'gpt-*-terra', 'gpt-*-luna']
+const openAIGrokSources = ['gpt-*-astra', 'gpt-*-sol', 'gpt-*-terra', 'gpt-*-luna']
+
+const claudeGrokSources = ['fable', 'opus', 'sonnet', 'haiku'].map(family => `claude-${family}-*@grok`)
+
+export function grokMappingSources(platform?: string): string[] {
+  if (platform === 'anthropic') return claudeGrokSources
+  return platform === 'openai' ? openAIGrokSources : []
+}
 
 export interface GroupModelMappingRow {
   grok?: boolean
@@ -7,7 +14,7 @@ export interface GroupModelMappingRow {
 }
 
 export function groupModelMappingToRows(mapping?: Record<string, string>): GroupModelMappingRow[] {
-  return Object.entries(mapping || {}).map(([source, target]) => ({ source, target, grok: grokMappingSources.includes(source) }))
+  return Object.entries(mapping || {}).map(([source, target]) => ({ source, target, grok: openAIGrokSources.includes(source) || claudeGrokSources.includes(source) }))
 }
 
 export function groupModelMappingToAPI(rows: GroupModelMappingRow[], platform?: string): Record<string, string> {
@@ -16,14 +23,11 @@ export function groupModelMappingToAPI(rows: GroupModelMappingRow[], platform?: 
       new Set(entries.map(([source]) => source)).size !== entries.length) {
     throw new Error('Invalid model mapping: use unique source models, non-empty targets, and only a trailing * in sources.')
   }
-  if (platform === 'openai') {
-    for (const { grok, source, target } of rows) {
-      if (!grok || !target.trim()) continue
-      if (!grokMappingSources.includes(source) || target.includes('*')) {
-        throw new Error('Invalid Grok model mapping')
-      }
-      entries.push([source, target.trim()])
-    }
+  const allowed = grokMappingSources(platform)
+  for (const { grok, source, target } of rows) {
+    if (!grok || !allowed.includes(source) || !target.trim()) continue
+    if (target.includes('*')) throw new Error('Invalid Grok model mapping')
+    entries.push([source, target.trim()])
   }
   return Object.fromEntries(entries)
 }

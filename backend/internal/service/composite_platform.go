@@ -126,6 +126,7 @@ func WithoutCompositeRouteContext(ctx context.Context) context.Context {
 	if ctx == nil {
 		return nil
 	}
+	ctx = context.WithValue(ctx, grokGroupPoolKey{}, grokGroupPool{})
 	ctx = context.WithValue(ctx, ctxkey.ResolvedTargetPlatform, "")
 	ctx = context.WithValue(ctx, ctxkey.ResolvedUpstreamModel, "")
 	ctx = context.WithValue(ctx, ctxkey.RequestedPublicModel, "")

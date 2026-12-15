@@ -101,9 +101,9 @@ const filteredGroups = computed(() => {
         (g) => g.platform === 'antigravity' || g.platform === 'anthropic' || g.platform === 'gemini' || g.platform === 'composite'
       )
     } else {
-      // Grok 账号可参与 OpenAI 分组的系列映射调度。
+      // Grok 账号可参与 OpenAI 和 Claude 分组的系列映射调度。
       result = result.filter((g) => g.platform === props.platform || g.platform === 'composite' ||
-        (props.platform === 'grok' && g.platform === 'openai'))
+        (props.platform === 'grok' && (g.platform === 'openai' || g.platform === 'anthropic')))
     }
   }
   if (isSearchable.value && searchText.value) {

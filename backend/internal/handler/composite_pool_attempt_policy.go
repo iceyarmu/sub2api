@@ -29,17 +29,14 @@ import (
 // 生产持久状态、不新增 RPM 计数。
 
 // compositePoolAttemptPolicyApplies 报告当前请求是否按 composite 账号池做
-// per-attempt 平台策略检查：composite 分组 + ctx 携带候选池 + 无 resolved 单目标。
+// per-attempt 平台策略检查：composite 分组或 Claude/Grok 混合调度 + 候选池 + 无 resolved 单目标。
 // 显式 pin / single / 普通分组保持旧行为，不做 per-attempt 补检。
 func compositePoolAttemptPolicyApplies(c *gin.Context, apiKey *service.APIKey) bool {
-	if c == nil || c.Request == nil || apiKey == nil || apiKey.Group == nil || apiKey.Group.Platform != service.PlatformComposite {
+	if c == nil || c.Request == nil || apiKey == nil || apiKey.Group == nil {
 		return false
 	}
-	if _, resolved := service.ResolvedTargetPlatformFromContext(c.Request.Context()); resolved {
-		return false
-	}
-	_, isPool := compositeAccountPoolCandidates(c)
-	return isPool
+	ctx := c.Request.Context()
+	return (apiKey.Group.Platform == service.PlatformComposite || service.IsClaudeGrokPool(ctx)) && service.GenericCompositePoolActive(ctx)
 }
 
 // compositePoolAttemptContext 为选中账号派生 attempt 局部 ctx：在原请求 ctx 之上

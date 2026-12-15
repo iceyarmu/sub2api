@@ -1245,7 +1245,7 @@ export default {
       },
       modelMapping: {
         grokTitle: 'Grok 映射',
-        grokHint: '填写目标模型后，该系列请求可同时调度 OpenAI 和 Grok 账号。仅选中 Grok 时优先使用这里的映射。留空可关闭对应系列。',
+        grokHint: '填写目标模型后，该系列请求可同时调度分组原有账号和 Grok 账号。仅选中 Grok 时优先使用这里的映射。留空可关闭对应系列。',
         title: '分组模型映射',
         hint: '用于此分组 API Key 的 Messages、Responses、Chat Completions 等请求。源模型支持末尾 *，精确匹配优先，其次最长前缀；命中时使用分组目标模型，跳过渠道和账号的模型名称映射，推理强度策略仍然生效；未命中时沿用原有映射规则。删除全部规则可清空。',
       },

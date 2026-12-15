@@ -89,6 +89,10 @@ func (s *GatewayService) DiagnoseModelAvailabilityForPlatform(
 			return ModelAvailabilityDiagnosis{HasAccountsInPool: true, HasModelSupport: true}
 		}
 		cachePlatform = "pool:" + strings.Join(platforms, ",")
+		if pool := grokPoolFromContext(ctx); pool.target != "" {
+			cachePlatform += ":grok=" + pool.target
+			useMixed = true
+		}
 	} else {
 		useMixed = platform == PlatformAnthropic || platform == PlatformGemini
 		platforms = []string{platform}
@@ -151,7 +155,7 @@ func (s *GatewayService) DiagnoseModelAvailabilityForPlatform(
 			}
 			if supported {
 				diag.HasModelSupport = true
-				if remaining := accountCooldownRemaining(ctx, &accounts[i], requestedModel); remaining > 0 {
+				if remaining := accountCooldownRemaining(ctx, accountForGroupModelMapping(ctx, &accounts[i]), requestedModel); remaining > 0 {
 					if earliestRecovery == 0 || remaining < earliestRecovery {
 						earliestRecovery = remaining
 					}

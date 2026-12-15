@@ -19,7 +19,7 @@ func normalizeGroupModelMapping(platform string, raw map[string]string) (map[str
 	mapping := make(map[string]string, len(raw))
 	for source, target := range raw {
 		source, target = strings.TrimSpace(source), strings.TrimSpace(target)
-		grokRule := platform == PlatformOpenAI && grokGroupMappingKey(source)
+		grokRule := grokGroupMappingKey(platform, source)
 		if grokRule && target == "" {
 			continue
 		}
@@ -59,7 +59,7 @@ func groupModelMappingRequestedModel(ctx context.Context, groupID int64, model s
 	if group == nil || group.ID != groupID || !supportsGroupModelMapping(group.Platform) || requestedModel == "" {
 		return model
 	}
-	if IsOpenAIGrokPool(ctx) {
+	if grokPoolFromContext(ctx).target != "" {
 		return requestedModel
 	}
 	if target, matched := resolveGroupModel(ctx, group, requestedModel); matched && target == model {
@@ -99,12 +99,22 @@ func withGroupModelMappingForSelection(ctx context.Context, groupID *int64, mode
 func (s *GatewayService) ResolveRequestModelMapping(ctx context.Context, groupID *int64, model string) (context.Context, ChannelMappingResult) {
 	mapping, _ := s.ResolveChannelMappingAndRestrict(ctx, groupID, model)
 	group, _ := ctx.Value(ctxkey.Group).(*Group)
-	if groupID != nil && group != nil && group.ID == *groupID && group.ClaudeCodeOnly && group.FallbackGroupID != nil {
+	if groupID == nil || group == nil || group.ID != *groupID {
+		return ctx, mapping
+	}
+	if group.ClaudeCodeOnly && group.FallbackGroupID != nil {
 		resolved, resolvedID, err := s.checkClaudeCodeRestriction(ctx, groupID)
 		if err == nil && resolved != nil && resolved.ID != group.ID && (len(group.ModelMapping) > 0 || len(resolved.ModelMapping) > 0) {
 			ctx = s.withGroupContext(ctx, resolved)
 			mapping, _ = s.ResolveChannelMappingAndRestrict(ctx, resolvedID, model)
+			if group.Platform != PlatformAnthropic {
+				return ctx, mapping
+			}
+			group = resolved
 		}
+	}
+	if group.Platform == PlatformAnthropic {
+		ctx = withGrokGroupPool(ctx, group, model)
 	}
 	return ctx, mapping
 }
@@ -137,7 +147,7 @@ func accountForGroupModelMapping(ctx context.Context, account *Account) *Account
 func accountsForGroupModelMapping(ctx context.Context, accounts []Account) []Account {
 	requestedModel, _ := ctx.Value(ctxkey.Model).(string)
 	final := groupModelMappingMatched(ctx, requestedModel)
-	if !final && !IsOpenAIGrokPool(ctx) {
+	if !final && grokPoolFromContext(ctx).target == "" {
 		return accounts
 	}
 	views := append([]Account(nil), accounts...)
