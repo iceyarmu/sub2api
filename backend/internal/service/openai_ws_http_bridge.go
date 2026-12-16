@@ -589,6 +589,16 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		if err != nil {
 			return nil, fmt.Errorf("apply grok Free function-tool cache route: %w", err)
 		}
+		if strippedBody, strippedCount := s.stripGrokSessionInvalidEncryptedContent(c, account, payload, grokCacheIdentity, body); strippedCount > 0 {
+			body = strippedBody
+			payloadBytes = len(body)
+			logOpenAIWSModeInfo(
+				"ingress_ws_http_bridge_grok_invalid_encrypted_lineage_strip account_id=%d turn=%d stripped_items=%d",
+				account.ID,
+				turn,
+				strippedCount,
+			)
+		}
 	}
 	actualModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
 	if actualModel == "" {
@@ -607,6 +617,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 
 	turnStart := time.Now()
 	rejectedFieldRetryState := newOpenAIResponsesRejectedFieldRetryState(body)
+	grokReplayDecodeRetried := false
 	var resp *http.Response
 	for {
 		upstreamReq, buildErr := buildUpstreamRequest(body)
@@ -632,7 +643,40 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, openAIWSHTTPBridgeErrorBodyLimitBytes))
 		_ = resp.Body.Close()
 		markOpenAICyberPolicyEvent(c, respBody, resp.StatusCode, nil)
-		if resp.StatusCode == http.StatusBadRequest &&
+		if account.Platform == PlatformGrok && !grokReplayDecodeRetried &&
+			(resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity) {
+			invalidEncryptedContent := isGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody)
+			if invalidEncryptedContent || isGrokCompactionReplayDecodeError(resp.StatusCode, respBody) {
+				rejectedDigests := collectOpenAIEncryptedContentDigestsRaw(body)
+				var retryBody []byte
+				var changed bool
+				var trimErr error
+				if invalidEncryptedContent {
+					retryBody, changed, trimErr = trimGrokInvalidEncryptedContentRetryBody(body)
+				} else {
+					retryBody, changed, trimErr = sanitizeGrokCompactionReplayBody(body)
+				}
+				if trimErr != nil {
+					return nil, fmt.Errorf("prepare Grok WS HTTP bridge replay decode retry: %w", trimErr)
+				}
+				if changed {
+					if len(rejectedDigests) > 0 {
+						s.markGrokInvalidEncryptedContentLineage(c, account, payload, grokCacheIdentity, rejectedDigests)
+					}
+					body = retryBody
+					payloadBytes = len(body)
+					grokReplayDecodeRetried = true
+					logOpenAIWSModeInfo(
+						"ingress_ws_http_bridge_grok_replay_decode_retry account_id=%d turn=%d lineage_marked_digests=%d",
+						account.ID,
+						turn,
+						len(rejectedDigests),
+					)
+					continue
+				}
+			}
+		}
+		if account.Platform != PlatformGrok && resp.StatusCode == http.StatusBadRequest &&
 			extractUpstreamErrorCode(respBody) == openAIWSFallbackReasonInvalidEncryptedContent {
 			s.markOpenAIWSInvalidEncryptedContentLineageFromPayload(
 				c, body, "ingress_ws_http_bridge_invalid_encrypted_lineage_mark", account.ID, turn,
@@ -890,9 +934,21 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 					statusCode = openAIWSErrorHTTPStatusFromRaw(errCodeRaw, errTypeRaw)
 				}
 				if reason, _ := classifyOpenAIWSErrorEventFromRaw(errCodeRaw, errTypeRaw, errMessage); reason == openAIWSFallbackReasonInvalidEncryptedContent {
-					s.markOpenAIWSInvalidEncryptedContentLineageFromPayload(
-						c, body, "ingress_ws_http_bridge_invalid_encrypted_lineage_mark", account.ID, turn,
-					)
+					if account.Platform == PlatformGrok {
+						if digests := collectOpenAIEncryptedContentDigestsRaw(body); len(digests) > 0 {
+							s.markGrokInvalidEncryptedContentLineage(c, account, payload, grokCacheIdentity, digests)
+							logOpenAIWSModeInfo(
+								"ingress_ws_http_bridge_grok_invalid_encrypted_lineage_mark account_id=%d turn=%d digests=%d",
+								account.ID,
+								turn,
+								len(digests),
+							)
+						}
+					} else {
+						s.markOpenAIWSInvalidEncryptedContentLineageFromPayload(
+							c, body, "ingress_ws_http_bridge_invalid_encrypted_lineage_mark", account.ID, turn,
+						)
+					}
 				}
 			}
 			requestScopedCapacity := isOpenAIUpstreamCapacityShedEvent(upstreamMessage)

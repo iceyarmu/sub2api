@@ -1,9 +1,11 @@
 package service
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -350,4 +352,289 @@ func (s *OpenAIGatewayService) stripSessionInvalidEncryptedContentLogged(
 		)
 	}
 	return strippedPayload, strippedCount
+}
+
+// grokInvalidEncryptedContentLineageKey 按 Grok 账号与 API Key 隔离失效密文 lineage，
+// 避免在 OpenAI+Grok 混合池中相互污染（OpenAI 可解的密文 Grok 不可解，反之亦然；
+// 不同 Grok 账号与不同租户之间的密文配额也彼此隔离）。
+func grokInvalidEncryptedContentLineageKey(accountID, apiKeyID int64, sessionHash string) string {
+	hash := strings.TrimSpace(sessionHash)
+	if accountID <= 0 || hash == "" {
+		return ""
+	}
+	if apiKeyID < 0 {
+		apiKeyID = 0
+	}
+	return fmt.Sprintf("grok:%d:%d:%s", accountID, apiKeyID, hash)
+}
+
+func (s *OpenAIGatewayService) grokInvalidEncryptedLineageSessionKey(
+	c *gin.Context,
+	account *Account,
+	ingressBody []byte,
+	explicitSessionKey string,
+) string {
+	if s == nil || account == nil || account.ID <= 0 {
+		return ""
+	}
+	apiKeyID := getAPIKeyIDFromContext(c)
+	sessionHash := ""
+	if c != nil {
+		sessionHash = strings.TrimSpace(c.GetString(openAIWSIngressSessionHashContextKey))
+	}
+	if sessionHash == "" {
+		seed := ""
+		if c != nil {
+			seed = strings.TrimSpace(c.GetHeader(claudeCodeSessionHeader))
+			if seed == "" {
+				seed = explicitOpenAIHeaderSessionID(c)
+			}
+		}
+		if seed == "" {
+			seed = strings.TrimSpace(explicitSessionKey)
+		}
+		if seed == "" && len(ingressBody) > 0 {
+			if bytes.Contains(ingressBody, []byte(`"metadata"`)) || JSONMayEscapePlainASCII(ingressBody) {
+				seed = extractClaudeCodeSessionIDFromPayload(ingressBody)
+			}
+			if seed == "" && (bytes.Contains(ingressBody, []byte(`"prompt_cache_key"`)) || JSONMayEscapePlainASCII(ingressBody)) {
+				seed = strings.TrimSpace(gjson.GetBytes(ingressBody, "prompt_cache_key").String())
+			}
+		}
+		if seed == "" && c != nil {
+			seed = strings.TrimSpace(c.GetHeader(grokConversationIDHeader))
+		}
+		if seed != "" {
+			sessionHash, _ = deriveOpenAISessionHashes(seed)
+		} else {
+			sessionHash = s.GenerateSessionHash(c, ingressBody)
+		}
+	}
+	return grokInvalidEncryptedContentLineageKey(account.ID, apiKeyID, sessionHash)
+}
+
+func isEmptyGrokReplayReasoningItem(rawItem any) bool {
+	item, ok := rawItem.(map[string]any)
+	if !ok || strings.TrimSpace(grokStringValue(item["type"])) != "reasoning" {
+		return false
+	}
+	summary, _ := item["summary"].([]any)
+	content, hasContent := item["content"]
+	_, hasEncrypted := item["encrypted_content"]
+	return !hasEncrypted && len(summary) == 0 && (!hasContent || content == nil)
+}
+
+// sanitizeGrokEncryptedReasoningInputItem 复用 OpenAI 密文剥离语义，并在剥离后
+// 移除 Grok 转换 compaction/reasoning 留下的空壳 reasoning（无 summary/content），
+// 保证首次重试与后续预剥离产生完全一致的请求前缀。
+func sanitizeGrokEncryptedReasoningInputItem(item any) (next any, changed bool, keep bool) {
+	next, changed, keep = sanitizeEncryptedReasoningInputItem(item)
+	if !changed || !keep {
+		return next, changed, keep
+	}
+	if isEmptyGrokReplayReasoningItem(next) {
+		return nil, true, false
+	}
+	return next, true, true
+}
+
+func trimGrokEncryptedReasoningItems(reqBody map[string]any) bool {
+	if len(reqBody) == 0 {
+		return false
+	}
+	inputValue, has := reqBody["input"]
+	if !has {
+		return false
+	}
+	switch input := inputValue.(type) {
+	case []any:
+		filtered := input[:0]
+		changed := false
+		for _, item := range input {
+			nextItem, itemChanged, keep := sanitizeGrokEncryptedReasoningInputItem(item)
+			if itemChanged {
+				changed = true
+			}
+			if !keep {
+				continue
+			}
+			filtered = append(filtered, nextItem)
+		}
+		if !changed {
+			return false
+		}
+		if len(filtered) == 0 {
+			delete(reqBody, "input")
+			return true
+		}
+		reqBody["input"] = filtered
+		return true
+	case map[string]any:
+		nextItem, changed, keep := sanitizeGrokEncryptedReasoningInputItem(input)
+		if !changed {
+			return false
+		}
+		if !keep {
+			delete(reqBody, "input")
+			return true
+		}
+		nextMap, ok := nextItem.(map[string]any)
+		if !ok {
+			return false
+		}
+		reqBody["input"] = nextMap
+		return true
+	default:
+		return false
+	}
+}
+
+func stripGrokInvalidEncryptedContentItems(reqBody map[string]any, invalid map[string]struct{}) (int, []string) {
+	if len(reqBody) == 0 || len(invalid) == 0 {
+		return 0, nil
+	}
+	inputValue, has := reqBody["input"]
+	if !has {
+		return 0, nil
+	}
+	stripped := 0
+	var matchedDigests []string
+	seenMatched := make(map[string]struct{})
+	stripItem := func(item any) (next any, changed bool, keep bool) {
+		inputItem, ok := item.(map[string]any)
+		if !ok {
+			return item, false, true
+		}
+		encrypted, ok := inputItem["encrypted_content"].(string)
+		if !ok || encrypted == "" {
+			return item, false, true
+		}
+		digest := openAIEncryptedContentDigest(encrypted)
+		if _, hit := invalid[digest]; !hit {
+			return item, false, true
+		}
+		nextItem, itemChanged, keepItem := sanitizeGrokEncryptedReasoningInputItem(item)
+		if itemChanged {
+			if _, recorded := seenMatched[digest]; !recorded {
+				seenMatched[digest] = struct{}{}
+				matchedDigests = append(matchedDigests, digest)
+			}
+		}
+		return nextItem, itemChanged, keepItem
+	}
+	switch input := inputValue.(type) {
+	case []any:
+		filtered := input[:0]
+		for _, item := range input {
+			nextItem, changed, keep := stripItem(item)
+			if changed {
+				stripped++
+			}
+			if !keep {
+				continue
+			}
+			filtered = append(filtered, nextItem)
+		}
+		if stripped == 0 {
+			return 0, nil
+		}
+		if len(filtered) == 0 {
+			delete(reqBody, "input")
+			return stripped, matchedDigests
+		}
+		reqBody["input"] = filtered
+		return stripped, matchedDigests
+	case map[string]any:
+		nextItem, changed, keep := stripItem(input)
+		if !changed {
+			return 0, nil
+		}
+		if !keep {
+			delete(reqBody, "input")
+			return 1, matchedDigests
+		}
+		nextMap, ok := nextItem.(map[string]any)
+		if !ok {
+			return 0, nil
+		}
+		reqBody["input"] = nextMap
+		return 1, matchedDigests
+	default:
+		return 0, nil
+	}
+}
+
+func stripGrokInvalidEncryptedContentRaw(payload []byte, invalid map[string]struct{}) ([]byte, int, []string, error) {
+	if len(payload) == 0 || len(invalid) == 0 ||
+		(!bytes.Contains(payload, []byte(`"encrypted_content"`)) && !JSONMayEscapePlainASCII(payload)) {
+		return payload, 0, nil, nil
+	}
+	if !openAIRawPayloadHasInvalidEncryptedContent(payload, invalid) {
+		return payload, 0, nil, nil
+	}
+	var decoded map[string]any
+	if err := decodeOpenAIJSONUseNumber(payload, &decoded); err != nil {
+		return payload, 0, nil, err
+	}
+	stripped, matchedDigests := stripGrokInvalidEncryptedContentItems(decoded, invalid)
+	if stripped == 0 {
+		return payload, 0, nil, nil
+	}
+	rebuilt, err := marshalOpenAIUpstreamJSON(decoded)
+	if err != nil {
+		return payload, 0, nil, err
+	}
+	return rebuilt, stripped, matchedDigests, nil
+}
+
+// stripGrokSessionInvalidEncryptedContent 在向 xAI 发送前剥离本 Grok 账号已拒绝过的
+// 密文项，并刷新命中会话的 TTL，使长会话（如多小时 Codex 会话）持续保持首轮命中。
+func (s *OpenAIGatewayService) stripGrokSessionInvalidEncryptedContent(
+	c *gin.Context,
+	account *Account,
+	ingressBody []byte,
+	explicitSessionKey string,
+	outboundBody []byte,
+) ([]byte, int) {
+	if s == nil || account == nil || account.ID <= 0 || len(outboundBody) == 0 {
+		return outboundBody, 0
+	}
+	stateStore := s.getOpenAIWSStateStore()
+	if stateStore == nil || !stateStore.HasAnySessionInvalidEncryptedContent() {
+		return outboundBody, 0
+	}
+	lineageKey := s.grokInvalidEncryptedLineageSessionKey(c, account, ingressBody, explicitSessionKey)
+	if lineageKey == "" {
+		return outboundBody, 0
+	}
+	groupID := getOpenAIGroupIDFromContext(c)
+	invalidDigests := stateStore.GetSessionInvalidEncryptedContentDigests(groupID, lineageKey)
+	if len(invalidDigests) == 0 {
+		return outboundBody, 0
+	}
+	strippedBody, strippedCount, matchedDigests, err := stripGrokInvalidEncryptedContentRaw(outboundBody, invalidDigests)
+	if err != nil || strippedCount == 0 {
+		return outboundBody, 0
+	}
+	if len(matchedDigests) > 0 {
+		stateStore.MarkSessionInvalidEncryptedContent(groupID, lineageKey, matchedDigests, s.openAIWSSessionStickyTTL())
+	}
+	return strippedBody, strippedCount
+}
+
+func (s *OpenAIGatewayService) markGrokInvalidEncryptedContentLineage(
+	c *gin.Context,
+	account *Account,
+	ingressBody []byte,
+	explicitSessionKey string,
+	digests []string,
+) {
+	if s == nil || account == nil || account.ID <= 0 || len(digests) == 0 {
+		return
+	}
+	lineageKey := s.grokInvalidEncryptedLineageSessionKey(c, account, ingressBody, explicitSessionKey)
+	if lineageKey == "" {
+		return
+	}
+	s.markOpenAIWSInvalidEncryptedContentLineage(getOpenAIGroupIDFromContext(c), lineageKey, digests)
 }

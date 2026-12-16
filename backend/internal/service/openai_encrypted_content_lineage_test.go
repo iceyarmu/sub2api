@@ -214,3 +214,77 @@ func TestOpenAIWSStateStoreInvalidEncryptedContentLineage(t *testing.T) {
 		require.Len(t, digests, openAIWSInvalidEncryptedDigestsPerSession)
 	})
 }
+
+func TestStripGrokInvalidEncryptedContentRaw(t *testing.T) {
+	t.Parallel()
+
+	invalid := map[string]struct{}{
+		openAIEncryptedContentDigest("openai-compaction-blob"): {},
+		openAIEncryptedContentDigest("openai-reasoning-blob"):  {},
+	}
+
+	payload := []byte(`{"model":"grok-4.7","input":[
+		{"type":"reasoning","summary":[],"encrypted_content":"openai-compaction-blob"},
+		{"type":"message","role":"user","content":[{"type":"input_text","text":"<conversation_summary>\nvisible summary\n</conversation_summary>"}]},
+		{"type":"reasoning","summary":[{"type":"summary_text","text":"keep visible thought"}],"encrypted_content":"openai-reasoning-blob"},
+		{"type":"reasoning","summary":[],"encrypted_content":"grok-fresh-blob"},
+		{"type":"message","role":"user","content":"continue"}
+	]}`)
+
+	stripped, count, matched, err := stripGrokInvalidEncryptedContentRaw(payload, invalid)
+	require.NoError(t, err)
+	require.Equal(t, 2, count)
+	require.ElementsMatch(t, []string{
+		openAIEncryptedContentDigest("openai-compaction-blob"),
+		openAIEncryptedContentDigest("openai-reasoning-blob"),
+	}, matched)
+
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(stripped, &decoded))
+	items, ok := decoded["input"].([]any)
+	require.True(t, ok)
+	// Empty reasoning husk from compaction is dropped; visible summary, visible
+	// reasoning summary (without encrypted_content), fresh Grok reasoning, and
+	// user message are all kept.
+	require.Len(t, items, 4)
+
+	first := items[0].(map[string]any)
+	require.Equal(t, "message", first["type"])
+
+	second := items[1].(map[string]any)
+	require.Equal(t, "reasoning", second["type"])
+	_, hasEncrypted := second["encrypted_content"]
+	require.False(t, hasEncrypted)
+	require.Len(t, second["summary"].([]any), 1)
+
+	third := items[2].(map[string]any)
+	require.Equal(t, "reasoning", third["type"])
+	require.Equal(t, "grok-fresh-blob", third["encrypted_content"])
+
+	fourth := items[3].(map[string]any)
+	require.Equal(t, "message", fourth["type"])
+	require.Equal(t, "continue", fourth["content"])
+
+	t.Run("miss_fast_path_returns_original", func(t *testing.T) {
+		t.Parallel()
+		clean := []byte(`{"model":"grok-4.7","input":[{"type":"reasoning","summary":[],"encrypted_content":"grok-fresh-blob"}]}`)
+		out, strippedCount, matchedDigests, stripErr := stripGrokInvalidEncryptedContentRaw(clean, invalid)
+		require.NoError(t, stripErr)
+		require.Zero(t, strippedCount)
+		require.Nil(t, matchedDigests)
+		require.Same(t, &clean[0], &out[0])
+	})
+
+	t.Run("grok_lineage_keys_are_account_tenant_and_platform_isolated", func(t *testing.T) {
+		t.Parallel()
+		keyA := grokInvalidEncryptedContentLineageKey(24, 8, "sess-1")
+		keyB := grokInvalidEncryptedContentLineageKey(25, 8, "sess-1")
+		keyOtherTenant := grokInvalidEncryptedContentLineageKey(24, 9, "sess-1")
+		require.NotEmpty(t, keyA)
+		require.NotEqual(t, "sess-1", keyA)
+		require.NotEqual(t, keyA, keyB)
+		require.NotEqual(t, keyA, keyOtherTenant)
+		require.Empty(t, grokInvalidEncryptedContentLineageKey(0, 8, "sess-1"))
+		require.Empty(t, grokInvalidEncryptedContentLineageKey(24, 8, ""))
+	})
+}

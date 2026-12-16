@@ -96,6 +96,15 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 	if err != nil {
 		return nil, fmt.Errorf("apply grok Free function-tool cache route: %w", err)
 	}
+	// Proactively strip encrypted_content items already rejected by this Grok
+	// account in this session (e.g. OpenAI reasoning/compaction blobs replayed
+	// by Codex after switching to Grok). Runs after patchGrokResponsesBody and
+	// cache-identity derivation so visible compaction summaries and prompt-cache
+	// keys stay identical to the initial recovered turn.
+	if strippedBody, strippedCount := s.stripGrokSessionInvalidEncryptedContent(c, account, body, "", patchedBody); strippedCount > 0 {
+		patchedBody = strippedBody
+		slog.Info("grok_replay_invalid_encrypted_lineage_strip", "account_id", account.ID, "stripped_items", strippedCount, "cache_identity_present", cacheIdentity != "")
+	}
 
 	token, _, err := s.getRequestCredential(ctx, c, account)
 	if err != nil {
@@ -140,6 +149,7 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 			break
 		}
 
+		rejectedDigests := collectOpenAIEncryptedContentDigestsRaw(patchedBody)
 		var retryBody []byte
 		var changed bool
 		var trimErr error
@@ -156,8 +166,11 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 			break
 		}
 
+		if len(rejectedDigests) > 0 {
+			s.markGrokInvalidEncryptedContentLineage(c, account, body, "", rejectedDigests)
+		}
 		patchedBody = retryBody
-		slog.Info("grok_replay_decode_retry", "account_id", account.ID, "cache_identity_present", cacheIdentity != "")
+		slog.Info("grok_replay_decode_retry", "account_id", account.ID, "cache_identity_present", cacheIdentity != "", "lineage_marked_digests", len(rejectedDigests))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -393,15 +406,7 @@ func dropEmptyGrokReplayReasoning(requestBody map[string]any) bool {
 	filtered := items[:0]
 	changed := false
 	for _, rawItem := range items {
-		item, ok := rawItem.(map[string]any)
-		if !ok || strings.TrimSpace(grokStringValue(item["type"])) != "reasoning" {
-			filtered = append(filtered, rawItem)
-			continue
-		}
-		summary, _ := item["summary"].([]any)
-		content, hasContent := item["content"]
-		_, hasEncrypted := item["encrypted_content"]
-		if hasEncrypted || len(summary) > 0 || (hasContent && content != nil) {
+		if !isEmptyGrokReplayReasoningItem(rawItem) {
 			filtered = append(filtered, rawItem)
 			continue
 		}
@@ -521,7 +526,7 @@ func trimGrokInvalidEncryptedContentRetryBody(body []byte) ([]byte, bool, error)
 	if err := decoder.Decode(&requestBody); err != nil {
 		return nil, false, err
 	}
-	if !trimOpenAIEncryptedReasoningItems(requestBody) {
+	if !trimGrokEncryptedReasoningItems(requestBody) {
 		return body, false, nil
 	}
 

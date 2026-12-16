@@ -377,6 +377,14 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		if patchErr != nil {
 			return nil, fmt.Errorf("apply grok Free function-tool cache route: %w", patchErr)
 		}
+		if strippedBody, strippedCount := s.stripGrokSessionInvalidEncryptedContent(c, account, body, promptCacheKey, responsesBody); strippedCount > 0 {
+			responsesBody = strippedBody
+			logger.L().Info("openai messages: stripped cached invalid Grok encrypted_content",
+				zap.Int64("account_id", account.ID),
+				zap.Int("stripped_items", strippedCount),
+				zap.Bool("cache_identity_present", strings.TrimSpace(grokCacheIdentity) != ""),
+			)
+		}
 	}
 
 	// Ollama Cloud 原生 Responses 出站 clamp：与 /v1/responses 入站路径（Forward）同一
@@ -450,6 +458,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	// account/cache identity. Match forwardGrokResponses: one strip+retry before
 	// treating the 400 as a hard failure / failover trigger.
 	var resp *http.Response
+	var pendingSpeculativeGrokDigests []string
 	for attempt := 0; ; attempt++ {
 		if attempt > 0 {
 			if account.Platform != PlatformGrok {
@@ -466,6 +475,10 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		if err != nil {
 			return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
 		}
+		if attempt > 0 && resp.StatusCode < 400 && len(pendingSpeculativeGrokDigests) > 0 {
+			s.markGrokInvalidEncryptedContentLineage(c, account, body, promptCacheKey, pendingSpeculativeGrokDigests)
+			pendingSpeculativeGrokDigests = nil
+		}
 		if account.Platform != PlatformGrok || attempt > 0 || resp.StatusCode != http.StatusBadRequest {
 			break
 		}
@@ -476,12 +489,14 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		// Prefer explicit decrypt errors; also strip once on any 400 when the
 		// outbound body still carries reasoning.encrypted_content (account
 		// switch often returns opaque "Upstream error: 400").
-		shouldStrip := isGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) ||
+		explicitDecryptErr := isGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody)
+		shouldStrip := explicitDecryptErr ||
 			requestHasGrokEncryptedReasoning(responsesBody)
 		if !shouldStrip {
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			break
 		}
+		rejectedDigests := collectOpenAIEncryptedContentDigestsRaw(responsesBody)
 		retryBody, changed, trimErr := trimGrokInvalidEncryptedContentRetryBody(responsesBody)
 		if trimErr != nil {
 			return nil, fmt.Errorf("prepare Grok invalid encrypted_content retry: %w", trimErr)
@@ -490,10 +505,22 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			break
 		}
+		markedDigests := 0
+		if len(rejectedDigests) > 0 {
+			if explicitDecryptErr {
+				s.markGrokInvalidEncryptedContentLineage(c, account, body, promptCacheKey, rejectedDigests)
+				markedDigests = len(rejectedDigests)
+			} else {
+				// Opaque 400 fallback: only remember these digests if stripping them
+				// actually turns the retry into a successful response.
+				pendingSpeculativeGrokDigests = rejectedDigests
+			}
+		}
 		responsesBody = retryBody
 		logger.L().Info("openai messages: retrying after stripping invalid Grok encrypted_content",
 			zap.Int64("account_id", account.ID),
 			zap.Bool("cache_identity_present", strings.TrimSpace(grokCacheIdentity) != ""),
+			zap.Int("lineage_marked_digests", markedDigests),
 			zap.String("upstream_error_preview", truncateOpenAIWSLogValue(string(respBody), 240)),
 		)
 	}
@@ -528,6 +555,9 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		if account.Platform == PlatformGrok &&
 			isGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) &&
 			!grokEncryptedContentStripRetried(ctx) {
+			if digests := collectOpenAIEncryptedContentDigestsRaw(responsesBody); len(digests) > 0 {
+				s.markGrokInvalidEncryptedContentLineage(c, account, body, promptCacheKey, digests)
+			}
 			if strippedBody, ok := stripAnthropicThinkingSignatures(body); ok {
 				logger.L().Info("openai messages: stripping thinking signatures for Grok failover retry",
 					zap.Int64("account_id", account.ID),

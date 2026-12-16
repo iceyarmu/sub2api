@@ -3898,3 +3898,401 @@ func TestBuildGrokSchedulerExtraUpdates_NilWhenNoQuotaWindows(t *testing.T) {
 	require.Nil(t, buildGrokSchedulerExtraUpdates(&xai.QuotaSnapshot{}))
 	require.Nil(t, buildGrokSchedulerExtraUpdates(nil))
 }
+
+func TestForwardGrokResponsesInvalidEncryptedContentLineageSkipsRepeatRetry(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	groupID := int64(3)
+	account := &Account{
+		ID:          4539,
+		Name:        "grok-office",
+		Platform:    PlatformGrok,
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Schedulable: true,
+		Concurrency: 2,
+		Credentials: map[string]any{
+			"api_key":  "same-token",
+			"base_url": "https://api.x.ai/v1",
+		},
+	}
+	otherGrokAccount := &Account{
+		ID:          4540,
+		Name:        "grok-other",
+		Platform:    PlatformGrok,
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Schedulable: true,
+		Concurrency: 2,
+		Credentials: map[string]any{
+			"api_key":  "other-token",
+			"base_url": "https://api.x.ai/v1",
+		},
+	}
+
+	upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		{
+			StatusCode: http.StatusBadRequest,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"code":"invalid-argument","error":"Could not decrypt the provided encrypted_content. Ensure the value is unmodified."}`)),
+		},
+		{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":"resp_turn1","object":"response","model":"grok-4.7","status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":2}}`)),
+		},
+		{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":"resp_turn2","object":"response","model":"grok-4.7","status":"completed","output":[],"usage":{"input_tokens":12,"output_tokens":3}}`)),
+		},
+		{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":"resp_other_acct","object":"response","model":"grok-4.7","status":"completed","output":[],"usage":{"input_tokens":12,"output_tokens":3}}`)),
+		},
+	}}
+	svc := &OpenAIGatewayService{httpUpstream: upstream}
+
+	newCtx := func(body []byte) *gin.Context {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+		c.Request.Header.Set("session_id", "codex-session-01a16868")
+		c.Set("api_key", &APIKey{ID: 8, GroupID: &groupID})
+		return c
+	}
+
+	turn1Body := []byte(`{
+		"model":"gpt-6.1-sol",
+		"input":[
+			{"type":"compaction","id":"cmp_1","encrypted_content":"openai-compaction-blob","summary":[{"type":"summary_text","text":"prior history"}]},
+			{"type":"reasoning","summary":[{"type":"summary_text","text":"visible thought"}],"encrypted_content":"openai-reasoning-blob"},
+			{"type":"message","role":"user","content":"turn 1"}
+		],
+		"stream":false
+	}`)
+	res1, err := svc.forwardGrokResponses(context.Background(), newCtx(turn1Body), account, turn1Body, "gpt-6.1-sol", false, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "resp_turn1", res1.ResponseID)
+	require.Len(t, upstream.bodies, 2, "turn 1 should retry once after decrypt error")
+	// Attempt 1 dropped the empty compaction reasoning husk while preserving the visible summary.
+	require.Equal(t, "message", gjson.GetBytes(upstream.bodies[1], "input.0.type").String())
+	require.Contains(t, gjson.GetBytes(upstream.bodies[1], "input.0.content.0.text").String(), "prior history")
+	require.Equal(t, "reasoning", gjson.GetBytes(upstream.bodies[1], "input.1.type").String())
+	require.Equal(t, "visible thought", gjson.GetBytes(upstream.bodies[1], "input.1.summary.0.text").String())
+	require.False(t, gjson.GetBytes(upstream.bodies[1], "input.1.encrypted_content").Exists())
+
+	// Turn 2 replays the exact same stale OpenAI blobs plus a fresh Grok reasoning blob.
+	turn2Body := []byte(`{
+		"model":"gpt-6.1-sol",
+		"input":[
+			{"type":"compaction","id":"cmp_1","encrypted_content":"openai-compaction-blob","summary":[{"type":"summary_text","text":"prior history"}]},
+			{"type":"reasoning","summary":[{"type":"summary_text","text":"visible thought"}],"encrypted_content":"openai-reasoning-blob"},
+			{"type":"message","role":"user","content":"turn 1"},
+			{"type":"reasoning","summary":[],"encrypted_content":"grok-fresh-blob"},
+			{"type":"message","role":"user","content":"turn 2"}
+		],
+		"stream":false
+	}`)
+	res2, err := svc.forwardGrokResponses(context.Background(), newCtx(turn2Body), account, turn2Body, "gpt-6.1-sol", false, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "resp_turn2", res2.ResponseID)
+	require.Len(t, upstream.bodies, 3, "turn 2 must succeed on first attempt without repeating 400 retry")
+
+	turn2Sent := upstream.bodies[2]
+	require.NotContains(t, string(turn2Sent), "openai-compaction-blob")
+	require.NotContains(t, string(turn2Sent), "openai-reasoning-blob")
+	require.Equal(t, "message", gjson.GetBytes(turn2Sent, "input.0.type").String())
+	require.Contains(t, gjson.GetBytes(turn2Sent, "input.0.content.0.text").String(), "prior history")
+	require.Equal(t, "reasoning", gjson.GetBytes(turn2Sent, "input.1.type").String())
+	require.Equal(t, "visible thought", gjson.GetBytes(turn2Sent, "input.1.summary.0.text").String())
+	require.False(t, gjson.GetBytes(turn2Sent, "input.1.encrypted_content").Exists())
+	require.Equal(t, "grok-fresh-blob", gjson.GetBytes(turn2Sent, "input.3.encrypted_content").String(), "fresh Grok encrypted_content must be preserved")
+	require.Equal(t, gjson.GetBytes(upstream.bodies[1], "prompt_cache_key").String(), gjson.GetBytes(turn2Sent, "prompt_cache_key").String(), "prompt_cache_key must remain stable across turns")
+
+	// OpenAI lineage namespace must not be polluted by Grok rejections.
+	openAISessionHash := svc.GenerateSessionHash(newCtx(turn2Body), turn2Body)
+	require.Nil(t, svc.sessionInvalidEncryptedContentDigests(groupID, openAISessionHash))
+
+	// A different Grok account has its own isolated lineage namespace.
+	resOther, err := svc.forwardGrokResponses(context.Background(), newCtx(turn2Body), otherGrokAccount, turn2Body, "gpt-6.1-sol", false, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "resp_other_acct", resOther.ResponseID)
+	require.Len(t, upstream.bodies, 4)
+	require.Contains(t, string(upstream.bodies[3]), "openai-compaction-blob", "other Grok account must not inherit account 4539 lineage")
+
+	// prompt_cache_key outranks X-Grok-Conv-Id so side-calls share parent session lineage.
+	sideCallBody := []byte(`{"model":"gpt-6.1-sol","prompt_cache_key":"parent-conv","input":[{"type":"message","role":"user","content":"recap"}]}`)
+	sideRec1 := httptest.NewRecorder()
+	sideCtx1, _ := gin.CreateTestContext(sideRec1)
+	sideCtx1.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(sideCallBody))
+	sideCtx1.Request.Header.Set(grokConversationIDHeader, "turn-summary-1")
+	sideCtx1.Set("api_key", &APIKey{ID: 8, GroupID: &groupID})
+
+	sideRec2 := httptest.NewRecorder()
+	sideCtx2, _ := gin.CreateTestContext(sideRec2)
+	sideCtx2.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(sideCallBody))
+	sideCtx2.Request.Header.Set(grokConversationIDHeader, "turn-summary-2")
+	sideCtx2.Set("api_key", &APIKey{ID: 8, GroupID: &groupID})
+
+	require.Equal(t,
+		svc.grokInvalidEncryptedLineageSessionKey(sideCtx1, account, sideCallBody, ""),
+		svc.grokInvalidEncryptedLineageSessionKey(sideCtx2, account, sideCallBody, ""),
+	)
+}
+
+func TestForwardGrokResponsesInvalidEncryptedContentLineageRefreshesTTL(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	groupID := int64(3)
+	account := &Account{
+		ID:          4541,
+		Name:        "grok-ttl",
+		Platform:    PlatformGrok,
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Schedulable: true,
+		Concurrency: 2,
+		Credentials: map[string]any{"api_key": "token", "base_url": "https://api.x.ai/v1"},
+	}
+	upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		{
+			StatusCode: http.StatusBadRequest,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"code":"invalid-argument","error":"Could not decrypt the provided encrypted_content."}`)),
+		},
+		{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":"resp_1","output":[],"usage":{"input_tokens":1,"output_tokens":1}}`)),
+		},
+		{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":"resp_2","output":[],"usage":{"input_tokens":1,"output_tokens":1}}`)),
+		},
+	}}
+	svc := &OpenAIGatewayService{httpUpstream: upstream}
+	body := []byte(`{"model":"gpt-6.1-sol","input":[{"type":"reasoning","encrypted_content":"stale-cipher"},{"type":"message","role":"user","content":"hi"}],"stream":false}`)
+	newCtx := func() *gin.Context {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+		c.Request.Header.Set("session_id", "codex-long-session")
+		c.Set("api_key", &APIKey{ID: 8, GroupID: &groupID})
+		return c
+	}
+
+	_, err := svc.forwardGrokResponses(context.Background(), newCtx(), account, body, "gpt-6.1-sol", false, time.Now())
+	require.NoError(t, err)
+
+	store := svc.getOpenAIWSStateStore().(*defaultOpenAIWSStateStore)
+	lineageKey := svc.grokInvalidEncryptedLineageSessionKey(newCtx(), account, body, "")
+	mapKey := openAIWSSessionTurnStateKey(groupID, lineageKey)
+
+	// Move expiresAt close to now, then verify turn 2 refreshes it forward.
+	nearExpiry := time.Now().Add(2 * time.Second)
+	store.sessionInvalidEncryptedMu.Lock()
+	binding := store.sessionInvalidEncrypted[mapKey]
+	binding.expiresAt = nearExpiry
+	store.sessionInvalidEncrypted[mapKey] = binding
+	store.sessionInvalidEncryptedMu.Unlock()
+
+	_, err = svc.forwardGrokResponses(context.Background(), newCtx(), account, body, "gpt-6.1-sol", false, time.Now())
+	require.NoError(t, err)
+	require.Len(t, upstream.bodies, 3)
+
+	store.sessionInvalidEncryptedMu.RLock()
+	refreshed := store.sessionInvalidEncrypted[mapKey].expiresAt
+	store.sessionInvalidEncryptedMu.RUnlock()
+	require.True(t, refreshed.After(nearExpiry.Add(30*time.Minute)), "proactive lineage strip should extend TTL")
+}
+
+func TestForwardAsAnthropicGrokInvalidEncryptedContentLineageSkipsRepeatRetry(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	groupID := int64(2)
+	account := healthyGrokOAuthGatewayTestAccount(802, "access-token")
+	repo := &grokQuotaAccountRepo{mockAccountRepoForPlatform: &mockAccountRepoForPlatform{
+		accountsByID: map[int64]*Account{account.ID: account},
+	}}
+	upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		{
+			StatusCode: http.StatusBadRequest,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"code":"invalid-argument","err":"Could not decrypt the provided encrypted_content. Ensure the value is the unmodified encrypted_content from a previous response."}`)),
+		},
+		grokMessagesSSECompletedResponse("resp_msg_turn1", 0),
+		grokMessagesSSECompletedResponse("resp_msg_turn2", 0),
+	}}
+	svc := &OpenAIGatewayService{
+		httpUpstream:      upstream,
+		grokTokenProvider: NewGrokTokenProvider(repo, nil),
+		accountRepo:       repo,
+	}
+
+	newCtx := func(body []byte) *gin.Context {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+		c.Set("api_key", &APIKey{ID: 13, GroupID: &groupID})
+		return c
+	}
+
+	turn1 := []byte(`{
+		"model":"grok-4.7","max_tokens":32,"stream":false,
+		"metadata":{"user_id":"user_x_session_48c95ad4-61d8-49b9-a5bd-e1fca3d1b6df"},
+		"messages":[
+			{"role":"user","content":"hello"},
+			{"role":"assistant","content":[
+				{"type":"thinking","thinking":"prior thought","signature":"claude-sig-stale"},
+				{"type":"text","text":"hi"}
+			]},
+			{"role":"user","content":"next"}
+		]
+	}`)
+	res1, err := svc.ForwardAsAnthropic(context.Background(), newCtx(turn1), account, turn1, "", "")
+	require.NoError(t, err)
+	require.NotNil(t, res1)
+	require.Len(t, upstream.bodies, 2, "turn 1 retries once after decrypt 400")
+	require.Contains(t, string(upstream.bodies[0]), "claude-sig-stale")
+	require.NotContains(t, string(upstream.bodies[1]), "claude-sig-stale")
+
+	turn2 := []byte(`{
+		"model":"grok-4.7","max_tokens":32,"stream":false,
+		"metadata":{"user_id":"user_x_session_48c95ad4-61d8-49b9-a5bd-e1fca3d1b6df"},
+		"messages":[
+			{"role":"user","content":"hello"},
+			{"role":"assistant","content":[
+				{"type":"thinking","thinking":"prior thought","signature":"claude-sig-stale"},
+				{"type":"text","text":"hi"}
+			]},
+			{"role":"user","content":"next"},
+			{"role":"assistant","content":[
+				{"type":"thinking","thinking":"grok thought","signature":"grok-sig-fresh"},
+				{"type":"text","text":"ok"}
+			]},
+			{"role":"user","content":"continue"}
+		]
+	}`)
+	res2, err := svc.ForwardAsAnthropic(context.Background(), newCtx(turn2), account, turn2, "", "")
+	require.NoError(t, err)
+	require.NotNil(t, res2)
+	require.Len(t, upstream.bodies, 3, "turn 2 must skip 400 retry via cached Grok lineage")
+	require.NotContains(t, string(upstream.bodies[2]), "claude-sig-stale")
+	require.Contains(t, string(upstream.bodies[2]), "grok-sig-fresh")
+}
+
+func TestForwardAsAnthropicGrokSpeculative400FailureDoesNotPoisonLineage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	groupID := int64(2)
+	account := healthyGrokOAuthGatewayTestAccount(803, "access-token")
+	repo := &grokQuotaAccountRepo{mockAccountRepoForPlatform: &mockAccountRepoForPlatform{
+		accountsByID: map[int64]*Account{account.ID: account},
+	}}
+	upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		{
+			StatusCode: http.StatusBadRequest,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"error":"Upstream error: 400"}`)),
+		},
+		{
+			StatusCode: http.StatusBadRequest,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"error":"Upstream error: 400"}`)),
+		},
+	}}
+	svc := &OpenAIGatewayService{
+		httpUpstream:      upstream,
+		grokTokenProvider: NewGrokTokenProvider(repo, nil),
+		accountRepo:       repo,
+	}
+
+	body := []byte(`{
+		"model":"grok-4.7","max_tokens":32,"stream":false,
+		"metadata":{"user_id":"user_x_session_opaque400"},
+		"messages":[
+			{"role":"user","content":"hello"},
+			{"role":"assistant","content":[
+				{"type":"thinking","thinking":"valid thought","signature":"grok-sig-valid"},
+				{"type":"text","text":"hi"}
+			]},
+			{"role":"user","content":"next"}
+		]
+	}`)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+	c.Set("api_key", &APIKey{ID: 13, GroupID: &groupID})
+
+	res, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "")
+	require.Nil(t, res)
+	require.Error(t, err)
+	require.Len(t, upstream.bodies, 2)
+
+	lineageKey := svc.grokInvalidEncryptedLineageSessionKey(c, account, body, "")
+	require.Nil(t, svc.sessionInvalidEncryptedContentDigests(groupID, lineageKey), "failed speculative retry must not poison lineage")
+}
+
+func TestOpenAIWSHTTPBridgeGrokInvalidEncryptedContentRecoveryAndLineage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	groupID := int64(3)
+	account := &Account{ID: 804, Platform: PlatformGrok, Type: AccountTypeOAuth, Concurrency: 1}
+	sseOK := func(id string) *http.Response {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body: io.NopCloser(strings.NewReader(
+				"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"" + id + "\",\"status\":\"completed\",\"model\":\"grok-4.7\",\"output\":[],\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}}\n\n",
+			)),
+		}
+	}
+	upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		{
+			StatusCode: http.StatusBadRequest,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"code":"invalid-argument","error":"Could not decrypt the provided encrypted_content."}`)),
+		},
+		sseOK("resp_ws_grok_1"),
+		sseOK("resp_ws_grok_2"),
+	}}
+	svc := &OpenAIGatewayService{httpUpstream: upstream}
+
+	newCtx := func() *gin.Context {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+		c.Set("api_key", &APIKey{ID: 8, GroupID: &groupID})
+		c.Set(openAIWSIngressSessionHashContextKey, "ws-session-grok-1")
+		return c
+	}
+
+	turn1 := []byte(`{"type":"response.create","model":"grok-4.7","input":[{"type":"compaction","id":"cmp_1","encrypted_content":"openai-ws-blob","summary":[{"type":"summary_text","text":"ws history"}]},{"type":"message","role":"user","content":"hello"}]}`)
+	res1, err := svc.proxyOpenAIWSHTTPBridgeTurn(
+		context.Background(), newCtx(), account, "token", turn1, len(turn1),
+		"grok-4.7", "", "", "", "cache-id", 1, nil,
+		func([]byte) error { return nil },
+	)
+	require.NoError(t, err)
+	require.NotNil(t, res1)
+	require.Len(t, upstream.bodies, 2, "WS HTTP bridge turn 1 should retry once after Grok decrypt 400")
+	require.Contains(t, string(upstream.bodies[0]), "openai-ws-blob")
+	require.NotContains(t, string(upstream.bodies[1]), "openai-ws-blob")
+	require.Contains(t, string(upstream.bodies[1]), "ws history")
+
+	turn2 := []byte(`{"type":"response.create","model":"grok-4.7","input":[{"type":"compaction","id":"cmp_1","encrypted_content":"openai-ws-blob","summary":[{"type":"summary_text","text":"ws history"}]},{"type":"reasoning","summary":[],"encrypted_content":"grok-ws-fresh"},{"type":"message","role":"user","content":"next"}]}`)
+	res2, err := svc.proxyOpenAIWSHTTPBridgeTurn(
+		context.Background(), newCtx(), account, "token", turn2, len(turn2),
+		"grok-4.7", "", "", "", "cache-id", 2, nil,
+		func([]byte) error { return nil },
+	)
+	require.NoError(t, err)
+	require.NotNil(t, res2)
+	require.Len(t, upstream.bodies, 3, "WS HTTP bridge turn 2 must strip stale blob proactively without retrying")
+	require.NotContains(t, string(upstream.bodies[2]), "openai-ws-blob")
+	require.Contains(t, string(upstream.bodies[2]), "ws history")
+	require.Contains(t, string(upstream.bodies[2]), "grok-ws-fresh")
+}
