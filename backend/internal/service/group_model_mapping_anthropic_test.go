@@ -60,7 +60,11 @@ func TestAnthropicGroupModelMappingForwarding(t *testing.T) {
 					}}
 					ctx := context.WithValue(context.Background(), ctxkey.Group, group)
 					ctx = context.WithValue(ctx, ctxkey.Model, requested)
-					svc := newClaudeMaxPolicyTestService(t, "downgrade", "xhigh")
+					svc := &GatewayService{
+						settingService:      NewSettingService(&openAIFastPolicyRepoStub{values: map[string]string{}}, &config.Config{}),
+						cfg:                 &config.Config{},
+						tlsFPProfileService: &TLSFingerprintProfileService{},
+					}
 					svc.rateLimitService = &RateLimitService{}
 					account := &Account{ID: 1, Platform: PlatformAnthropic, Type: accountType, Credentials: map[string]any{
 						"api_key": "test-key", "access_token": "test-token", "model_mapping": map[string]any{"*": "claude-opus-4-6"},
@@ -98,7 +102,7 @@ func TestAnthropicGroupModelMappingForwarding(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, want, gjson.GetBytes(upstream.lastBody, "model").String())
 					if endpoint != "count_tokens" {
-						require.Equal(t, "xhigh", gjson.GetBytes(upstream.lastBody, "output_config.effort").String())
+						require.Equal(t, "max", gjson.GetBytes(upstream.lastBody, "output_config.effort").String())
 					}
 					require.Equal(t, "claude-opus-4-6", account.GetMappedModel("claude-sonnet-4-6"), "shared account must remain unchanged")
 				})

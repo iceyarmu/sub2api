@@ -77,7 +77,6 @@ func testGatewayAnthropicGroupModelMapping(t *testing.T, endpoint string, fallba
 		upstream.err = errors.New("stop after capturing the upstream request")
 	}
 	settings := service.NewSettingService(&toggleSettingRepo{values: map[string]string{}}, cfg)
-	require.NoError(t, settings.SetClaudeMaxPolicySettings(context.Background(), &service.ClaudeMaxPolicySettings{Action: "downgrade", Scope: "all", DowngradeEffort: "xhigh"}))
 	gateway := service.NewGatewayService(
 		nil, &groupMapRepo{fakeGroupRepo: &fakeGroupRepo{}, groups: groups}, nil, nil, nil, nil, nil, nil, cfg,
 		service.NewSchedulerSnapshotService(&fakeSchedulerCache{accounts: []*service.Account{account}}, nil, nil, nil, nil),
@@ -116,7 +115,7 @@ func testGatewayAnthropicGroupModelMapping(t *testing.T, endpoint string, fallba
 	if endpoint == "count_tokens" {
 		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 	} else {
-		require.Equal(t, "xhigh", gjson.GetBytes(upstream.body, "output_config.effort").String(), recorder.Body.String())
+		require.Equal(t, "max", gjson.GetBytes(upstream.body, "output_config.effort").String(), recorder.Body.String())
 	}
 	require.Equal(t, want, gjson.GetBytes(upstream.body, "model").String())
 	require.Equal(t, "alias", c.Request.Context().Value(ctxkey.Model))

@@ -102,10 +102,7 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 			return nil, policyErr
 		}
 		if changed {
-			chatBody, policyErr = s.applyOpenAIMaxPolicyForHTTP(ctx, c, account, policyBody)
-			if policyErr != nil {
-				return nil, policyErr
-			}
+			chatBody = policyBody
 		}
 	}
 	if err := validateGPT61CompatRequest(chatBody, upstreamModel); err != nil {

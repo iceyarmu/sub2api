@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/gin-gonic/gin"
@@ -76,7 +77,11 @@ func TestSonnet55DisabledThinkingForwarding(t *testing.T) {
 							response = `{"input_tokens":10}`
 						}
 						upstream := &anthropicHTTPUpstreamRecorder{resp: &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(response))}}
-						svc := newClaudeMaxPolicyTestService(t, BetaPolicyActionPass, "high")
+						svc := &GatewayService{
+							settingService:      NewSettingService(&openAIFastPolicyRepoStub{values: map[string]string{}}, &config.Config{}),
+							cfg:                 &config.Config{},
+							tlsFPProfileService: &TLSFingerprintProfileService{},
+						}
 						svc.httpUpstream = upstream
 						c, _ := gin.CreateTestContext(httptest.NewRecorder())
 						c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil).WithContext(ctx)

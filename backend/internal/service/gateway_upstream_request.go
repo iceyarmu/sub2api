@@ -50,10 +50,6 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	if err := checkAnthropicMessagesCredential(account); err != nil {
 		return nil, nil, err
 	}
-	body, err := s.applyClaudeMaxPolicyToBody(ctx, account, body)
-	if err != nil {
-		return nil, nil, err
-	}
 	if err := s.enforceOllamaCloudRequestPricingPreflight(ctx, c, account, body, modelID); err != nil {
 		return nil, nil, err
 	}
