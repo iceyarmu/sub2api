@@ -413,17 +413,6 @@ func (s *OpenAIGatewayService) grokInvalidEncryptedLineageSessionKey(
 	return grokInvalidEncryptedContentLineageKey(account.ID, apiKeyID, sessionHash)
 }
 
-func isEmptyGrokReplayReasoningItem(rawItem any) bool {
-	item, ok := rawItem.(map[string]any)
-	if !ok || strings.TrimSpace(grokStringValue(item["type"])) != "reasoning" {
-		return false
-	}
-	summary, _ := item["summary"].([]any)
-	content, hasContent := item["content"]
-	_, hasEncrypted := item["encrypted_content"]
-	return !hasEncrypted && len(summary) == 0 && (!hasContent || content == nil)
-}
-
 // sanitizeGrokEncryptedReasoningInputItem 复用 OpenAI 密文剥离语义，并在剥离后
 // 移除 Grok 转换 compaction/reasoning 留下的空壳 reasoning（无 summary/content），
 // 保证首次重试与后续预剥离产生完全一致的请求前缀。

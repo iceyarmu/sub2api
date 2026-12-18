@@ -227,29 +227,47 @@ func TestAnthropicNormalAPIPreservesMultipleBetaValues(t *testing.T) {
 }
 
 func TestAnthropicNormalAPIAccountConnectionTest(t *testing.T) {
-	for _, enabled := range []bool{false, true} {
-		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
-			account := newAnthropicAPIKeyAccountForTest()
-			account.Extra["anthropic_normal_api"] = enabled
-			upstream := &anthropicHTTPUpstreamRecorder{resp: &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
-				Body:       io.NopCloser(strings.NewReader("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n")),
-			}}
-			svc := &AccountTestService{cfg: &config.Config{}, httpUpstream: upstream}
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
-			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
-			require.NoError(t, svc.testClaudeAccountConnection(c, account, "claude-haiku-4-5"))
-			if enabled {
-				require.Equal(t, "Anthropic/Python 0.125.0", upstream.lastReq.UserAgent())
-				require.Equal(t, "You are a coding assistant.", gjson.GetBytes(upstream.lastBody, "system.0.text").String())
-				require.False(t, gjson.GetBytes(upstream.lastBody, "metadata.user_id").Exists())
-				require.NotContains(t, getHeaderRaw(upstream.lastReq.Header, "anthropic-beta"), "claude-code-")
-			} else {
-				require.Contains(t, upstream.lastReq.UserAgent(), "claude-cli/")
-				require.Equal(t, claudeCodeSystemPrompt, gjson.GetBytes(upstream.lastBody, "system.0.text").String())
-			}
-			require.Equal(t, "upstream-anthropic-key", getHeaderRaw(upstream.lastReq.Header, "x-api-key"))
-		})
+	for _, target := range []struct {
+		name     string
+		baseURL  string
+		official bool
+	}{
+		{name: "relay", baseURL: "https://cc-relay.example.com", official: false},
+		{name: "official", baseURL: "https://api.anthropic.com", official: true},
+	} {
+		for _, enabled := range []bool{false, true} {
+			t.Run(target.name+"_"+strconv.FormatBool(enabled), func(t *testing.T) {
+				account := newAnthropicAPIKeyAccountForTest()
+				account.Credentials["base_url"] = target.baseURL
+				account.Extra["anthropic_normal_api"] = enabled
+				upstream := &anthropicHTTPUpstreamRecorder{resp: &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n")),
+				}}
+				svc := &AccountTestService{cfg: &config.Config{}, httpUpstream: upstream}
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+				require.NoError(t, svc.testClaudeAccountConnection(c, account, "claude-haiku-4-5"))
+				if enabled {
+					require.Equal(t, "Anthropic/Python 0.125.0", upstream.lastReq.UserAgent())
+					if target.official {
+						require.False(t, gjson.GetBytes(upstream.lastBody, "system").Exists())
+					} else {
+						require.Equal(t, "You are a coding assistant.", gjson.GetBytes(upstream.lastBody, "system.0.text").String())
+					}
+					require.False(t, gjson.GetBytes(upstream.lastBody, "metadata.user_id").Exists())
+					require.NotContains(t, getHeaderRaw(upstream.lastReq.Header, "anthropic-beta"), "claude-code-")
+				} else if target.official {
+					require.NotContains(t, upstream.lastReq.UserAgent(), "claude-cli/")
+					require.False(t, gjson.GetBytes(upstream.lastBody, "system").Exists())
+					require.False(t, gjson.GetBytes(upstream.lastBody, "metadata").Exists())
+				} else {
+					require.Contains(t, upstream.lastReq.UserAgent(), "claude-cli/")
+					require.Equal(t, claudeCodeSystemPrompt, gjson.GetBytes(upstream.lastBody, "system.0.text").String())
+				}
+				require.Equal(t, "upstream-anthropic-key", getHeaderRaw(upstream.lastReq.Header, "x-api-key"))
+			})
+		}
 	}
 }
