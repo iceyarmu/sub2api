@@ -72,13 +72,13 @@ for operation in install_version upgrade; do
             valid|binary_marker|uppercase)
                 test "$status" -eq 0
                 cmp "$TEST_DIR/payload/sub2api" "$INSTALL_DIR/sub2api"
-                grep -Fxq 'stop sub2api' "$CASE_DIR/service.log"
-                grep -Fxq 'start sub2api' "$CASE_DIR/service.log"
+                ! grep -Fxq 'stop sub2api' "$CASE_DIR/service.log"
+                grep -Fxq 'restart sub2api' "$CASE_DIR/service.log"
                 ;;
             *)
                 test "$status" -ne 0
                 cmp "$CASE_DIR/original" "$INSTALL_DIR/sub2api"
-                test ! -s "$CASE_DIR/service.log"
+                ! grep -Eq '^(stop|start|restart) ' "$CASE_DIR/service.log"
                 ;;
         esac
     done
