@@ -4013,7 +4013,7 @@ func TestForwardGrokResponsesInvalidEncryptedContentLineageSkipsRepeatRetry(t *t
 
 	// OpenAI lineage namespace must not be polluted by Grok rejections.
 	openAISessionHash := svc.GenerateSessionHash(newCtx(turn2Body), turn2Body)
-	require.Nil(t, svc.sessionInvalidEncryptedContentDigests(groupID, openAISessionHash))
+	require.Nil(t, svc.invalidEncryptedContentDigestsForAccount(groupID, openAISessionHash, 8, account.ID))
 
 	// A different Grok account has its own isolated lineage namespace.
 	resOther, err := svc.forwardGrokResponses(context.Background(), newCtx(turn2Body), otherGrokAccount, turn2Body, "gpt-6.1-sol", false, time.Now())
@@ -4233,7 +4233,7 @@ func TestForwardAsAnthropicGrokSpeculative400FailureDoesNotPoisonLineage(t *test
 	require.Len(t, upstream.bodies, 2)
 
 	lineageKey := svc.grokInvalidEncryptedLineageSessionKey(c, account, body, "")
-	require.Nil(t, svc.sessionInvalidEncryptedContentDigests(groupID, lineageKey), "failed speculative retry must not poison lineage")
+	require.Nil(t, svc.getOpenAIWSStateStore().GetSessionInvalidEncryptedContentDigests(groupID, lineageKey), "failed speculative retry must not poison lineage")
 }
 
 func TestOpenAIWSHTTPBridgeGrokInvalidEncryptedContentRecoveryAndLineage(t *testing.T) {
